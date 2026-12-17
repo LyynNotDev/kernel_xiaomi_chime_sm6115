@@ -1,0 +1,71 @@
+// SPDX-License-Identifier: GPL-2.0
+/*
+ * chime (citrus/lime) first-boot overlay fragment for the bengal 5.15
+ * devicetree from oppo-source/android_kernel_modules_and_devicetree_oppo_sm6115
+ * (branch oppo/sm6115_v_15.0.0_a5_pro @667936b7).
+ *
+ * This file is meant to sit next to bengal-idp.dtsi in that vendor tree
+ * (kernel_platform/qcom/proprietary/devicetree/qcom/), because the msm-kernel
+ * tree in this repo carries no vendor devicetree at all. See README.md.
+ *
+ * Board decision: base overlay is bengal-idp + bengal-idp-pmi632, NOT the
+ * OPPO qrd-nopmi boards. chime charging is PM6125 + PMI632 SMB5/SMBLite/QG
+ * + SMB1355 (Valeryn donor), so the PMI632 nodes must stay. The qrd-nopmi
+ * variant drops exactly those.
+ *
+ * Scope is first boot to a ramdisk shell only: serial console, eMMC,
+ * microSD, USB, watchdog, charging. Panel/touch/fingerprint/camera nodes
+ * from the Valeryn bengal-idp.dtsi are deliberately not ported yet.
+ */
+
+/ {
+	chosen {
+		bootargs = "console=ttyMSM0,115200n8 earlycon=qcom_geni,0x4a90000 qcom_geni_serial.con_enabled=1";
+	};
+
+	aliases {
+		serial0 = &qupv3_se4_2uart;
+	};
+};
+
+/* GENI UART: only log path before display exists. bengal-idp.dtsi
+ * already enables it; restated so the intent survives idp changes. */
+&qupv3_se4_2uart {
+	status = "ok";
+};
+
+/* eMMC + microSD. Supplies/pinctrl come from bengal-idp.dtsi;
+ * chime has no UFS, so kill the UFS nodes idp enables. */
+&sdhc_1 {
+	status = "ok";
+};
+
+&sdhc_2 {
+	status = "ok";
+};
+
+&ufshc_mem {
+	status = "disabled";
+};
+
+&ufsphy_mem {
+	status = "disabled";
+};
+
+/* USB: extcon to PMI632 charger is wired in bengal-idp-pmi632.dtsi. */
+&usb0 {
+	status = "ok";
+};
+
+/* Watchdog: keep the SoC watchdog available for bring-up panics. */
+&wdog {
+	status = "ok";
+};
+
+/*
+ * Charging: pmi632_qg / pmi632_charger / smb1355(_charger) are enabled by
+ * bengal-idp-pmi632.dtsi. Battery data still points at the QCOM MTP
+ * profile (mtp_batterydata); the chime 6000 mAh profiles
+ * (qg-batterydata-NVT/XWD-6000mah.dtsi in Valeryn) must replace it before
+ * trusting fuel-gauge numbers. Do not ship MTP data as chime data.
+ */

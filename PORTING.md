@@ -88,3 +88,64 @@ Catatan: OPPO A5 Pro itu SM6115 juga tapi board-nya beda total. Nilai tree ini b
 5. Audio/camera/fingerprint: audio-kernel + WCD937x + Awinic, camera-kernel + sensor DTS citrus/lime, fingerprint sesuai varian unit (FPC/Goodix/Focal/CD), NFC NQ. Urutan bebas, yang paling tidak menghalangi pemakaian harian terakhir.
 
 Di luar milestone: integrasi ROM (vendor HAL 4.19 vs kernel 5.15), SELinux policy, KernelSU/SUSFS. Itu setelah kernel hidup, bukan sebelumnya.
+
+## 5. Milestone first-boot config + DTS skeleton (2026-12-18)
+
+Santiago memberi izin eksplisit memproses clone tree kernel
+(sparse-checkout, make defconfig/olddefconfig, edit, commit, push ke
+`chime-5.15`), dan build/config test dijalankan di VPS rendering
+(tmux `lyyncode-build` window `chime515`, direktori `/root/kernel-chime-515`,
+terpisah dari `/root/kernel` Valeryn).
+
+Yang masuk repo milestone ini:
+
+- `arch/arm64/configs/vendor/chime_GKI.config` — fragment first-boot,
+  apply setelah `gki_defconfig` + `vendor/bengal_GKI.config`.
+  Monolithic-ish: serial GENI, eMMC/microSD, USB DWC3 gadget,
+  pstore/ramoops, watchdog, SMB5/SMBLite/QG/SMB1355 built-in;
+  khaje dan OPLUS-specific mati.
+- `devicetree/chime/` — skeleton overlay citrus/lime di atas
+  `bengal.dtb` (lihat README di folder itu). Basis overlay
+  `bengal-idp` + `bengal-idp-pmi632`, bukan OPPO `qrd-nopmi`, karena
+  charging chime lewat PMI632. UFS dimatikan (citrus/lime eMMC).
+
+Hasil verifikasi di VPS:
+
+- `make ARCH=arm64 O=../out gki_defconfig`, merge
+  `bengal_GKI.config` + `chime_GKI.config` via `merge_config.sh -m`,
+  lalu `make ARCH=arm64 O=../out olddefconfig`: exit 0, tanpa warning.
+- Semua simbol `=y` di fragment bertahan di `.config` akhir
+  (107 simbol dicek). Simbol yang dibuang/diganti dari draft awal
+  karena tidak ada di Kconfig 5.15 atau dependency-nya `=m`:
+  `SERIAL_MSM_GENI_CONSOLE`, `EARLY_PRINTK` (arm64),
+  `PINCTRL_QCOM` (jadi `PINCTRL_MSM`), `QCOM_RPM_SMD`
+  (jadi `MSM_RPM_SMD` + `RPMSG_QCOM_GLINK_SMEM`),
+  `REGULATOR_QCOM_RPMH` (bengal pakai RPM SMD, bukan RPMh),
+  `QCOM_HWSPINLOCK` (duplikat `HWSPINLOCK_QCOM`),
+  `QCOM_IOMMU_SUPPORT` (jadi `ARM_SMMU_QCOM`),
+  `USB_POWER_DELIVERY` (butuh `TCPC_CLASS`, belum ada jalurnya).
+  Ditambah `MFD_I2C_PMIC=y` + `QTI_PMIC_GLINK=y` supaya
+  SMB1355/QTI_BATTERY_CHARGER tidak tertahan di `=m`.
+- Catatan standalone: tree ini tidak bisa konfigurasi sendiri tanpa
+  vendor tree OPLUS — banyak `source` Kconfig menunjuk symlink
+  `vendor/oplus/...` yang putus di repo ini. Config test di VPS
+  memakai stub Kconfig kosong untuk path OPLUS yang hilang
+  (simbol OPLUS `=n` di fragment jadi absent, sesuai niat).
+  Membersihkan hook OPLUS dari Kconfig/Makefile adalah kerja
+  tersendiri, belum dilakukan di milestone ini.
+- Skeleton DTS: `chime-common.dtsi` lolos compile dtc 1.7.0 sebagai
+  overlay dengan node stub (warning cuma dari node stub test).
+  Compile overlay penuh terhadap vendor devicetree bengal 5.15
+  belum dilakukan.
+
+Blocker tersisa:
+
+- Display/touch/backlight, fingerprint, NFC ST21, camera, audio
+  belum diport.
+- Battery data masih `mtp_batterydata`, ganti profil 6000 mAh Valeryn.
+- Reserved-memory/carveout vs firmware chime belum dicek.
+- Hook OPLUS di Kconfig/Makefile belum dibersihkan dari tree.
+- Belum build Image, belum tes boot. Jangan klaim bisa boot.
+
+Langkah berikutnya: build dtb/dtbo dari vendor tree, ramdisk busybox,
+packaging header v2, tes boot headless di unit citrus.
