@@ -135,6 +135,13 @@ banner() {
 }
 banner > /dev/console 2>&1
 dmesg | tail -50 > /dev/console 2>&1
+# Persist banner + dmesg in the ramoops pmsg zone (fixed Valeryn
+# layout 0x64000000, see chime-common.dtsi) so the log survives a
+# reboot and stays readable from /sys/fs/pstore after restoring the
+# Valeryn boot+dtbo backup. Best-effort: no pmsg node, no block.
+if [ -e /dev/pmsg0 ]; then
+  { banner; dmesg | tail -100; } > /dev/pmsg0 2>/dev/null
+fi
 
 # Shells are about to spawn: green solid.
 signal_ready

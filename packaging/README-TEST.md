@@ -1,4 +1,4 @@
-# chime 5.15 display-test package
+# chime 5.15 display-test package v2 (pstore fix)
 
 Kernel `5.15.149-chime-5.15` (OPPO SM6115 base, Valeryn donor
 panel/touch) packaged for citrus/lime. Display milestone: vendor
@@ -67,9 +67,16 @@ Jangan pakai jalur itu.
 6. Selesai / bootloop: tahan tombol masuk OrangeFox, restore backup
    boot + dtbo, reboot. MIUI balik seperti semula.
 
-Log kalau panic: pstore/ramoops aktif di config
-(`CONFIG_PSTORE_RAM=y`), setelah reboot ke recovery/Android cek
-`/sys/fs/pstore`. Di shell ramdisk juga sudah dimount di situ.
+Log kalau panic (v2): reserved-memory ramoops diselaraskan ke
+layout Valeryn (fixed 0x64000000+4 MiB, console 1 MiB / record
+1 MiB / pmsg 2 MiB), init menulis banner + dmesg ke /dev/pmsg0.
+Setelah restore backup boot+dtbo dan MIUI balik, baca log boot
+5.15 dari `/sys/fs/pstore` pakai root:
+`su -c 'ls -la /sys/fs/pstore'`,
+`su -c 'cat /sys/fs/pstore/console-ramoops*'`,
+`su -c 'cat /sys/fs/pstore/pmsg-ramoops*'`. Di shell ramdisk
+pstore juga sudah dimount di situ. Paket v1 lognya TIDAK awet
+(ramoops dinamis warisan OPPO), jangan pakai v1 buat tes.
 
 ## Risiko yang masih terbuka
 

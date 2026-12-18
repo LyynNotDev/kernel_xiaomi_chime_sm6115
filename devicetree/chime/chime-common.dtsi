@@ -68,3 +68,36 @@
  * (qg-batterydata-NVT/XWD-6000mah.dtsi in Valeryn) must replace it before
  * trusting fuel-gauge numbers. Do not ship MTP data as chime data.
  */
+
+/*
+ * pstore/ramoops: align reserved-memory with the Valeryn (stock chime)
+ * layout so logs survive a reboot and stay readable after restoring
+ * the Valeryn boot+dtbo backup. The OPPO bengal base ships
+ * removed_region 0x60000000+0x6800000 (covering the Valeryn ramoops
+ * address) and a dynamic ramoops_region (alloc-ranges, size 2 MiB,
+ * pmsg only, no console/record zones), so kernel logs would land at
+ * a dynamic address Valeryn never reads. Valeryn donor layout:
+ * removed_region 0x60000000+0x3900000, ramoops fixed
+ * 0x64000000+0x400000, console 1 MiB / record 1 MiB / pmsg 2 MiB.
+ * Referenced by path: the base nodes carry no labels usable from a
+ * plugin overlay.
+ */
+&{/reserved-memory/removed_region@60000000} {
+	reg = <0x0 0x60000000 0x0 0x3900000>;
+};
+
+&{/reserved-memory/ramoops_region} {
+	/*
+	 * /delete-property/ is dropped by dtc in plugin overlays, so
+	 * the OPPO dynamic-allocation properties cannot be removed
+	 * from here. Narrow them to the exact Valeryn region instead:
+	 * whether the kernel takes the fixed reg path or the dynamic
+	 * alloc-ranges path, ramoops lands at 0x64000000+4 MiB.
+	 */
+	reg = <0x0 0x64000000 0x0 0x400000>;
+	alloc-ranges = <0x0 0x64000000 0x0 0x400000>;
+	size = <0x0 0x400000>;
+	console-size = <0x100000>;
+	record-size = <0x100000>;
+	pmsg-size = <0x200000>;
+};

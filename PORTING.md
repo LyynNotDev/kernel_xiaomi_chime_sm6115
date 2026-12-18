@@ -571,3 +571,53 @@ hardware, battery data masih MTP, SGM37603A tanpa driver,
 novatek_ts_fw.bin tidak ada, touch varian salah akan deferred
 selamanya (by design), LED RGB belum bukti nyala di unit Santiago.
 Keputusan tes tetap di Santiago.
+
+## 9. Paket display-test v2: pstore fix (2026-12-18)
+
+Koreksi atas klaim log pstore paket v1: node ramoops bengal.dtb
+warisan OPPO itu dinamis (alloc-ranges seluruh memori, size 2 MiB,
+pmsg saja, tanpa console/record), dan removed_region OPPO
+0x60000000+0x6800000 menutupi alamat ramoops fixed Valeryn
+0x64000000. Log v1 tidak akan ketemu sesudah restore backup.
+
+Fix di overlay chime-common.dtsi (referensi by path, node base
+tanpa label): removed_region disusutkan ke 0x60000000+0x3900000,
+ramoops_region reg fixed 0x64000000+0x400000, console-size
+0x100000, record-size 0x100000, pmsg-size 0x200000, persis donor
+Valeryn. /delete-property/ alloc-ranges/size/mem-type dibuang dtc
+di plugin overlay, jadi alloc-ranges dipersempit ke
+0x64000000+0x400000 dan size ke 0x400000: jalur fixed maupun
+dinamis sama-sama mendarat di region Valeryn. Init ramdisk menulis
+banner + dmesg tail -100 ke /dev/pmsg0 (best-effort).
+
+Verifikasi statis (VPS tmux chime515, build-dts.sh DTS_EXIT=0,
+fdtoverlay citrus/lime merge OK): fdtdump citrus/lime-merged.dtb
+ramoops_region reg <0x00 0x64000000 0x00 0x400000>,
+alloc-ranges sama, size 0x400000, console/record 0x100000,
+pmsg 0x200000; removed_region reg 0x60000000+0x3900000. Cek
+overlap reserved-memory merged: 18 region, 1 overlap lama
+audio_cma_region vs splash_region@5c000000 (warisan base, bukan
+ramoops). Kernel Image tidak di-rebuild.
+
+Artefak v2 (PACKAGE_OK, PKG_EXIT=0):
+- boot.img 20946944, sha256
+  7fa4328ca9eada9bbfaf91a81bc7262258a3b41570b2b6a4ca09d8fc70d0a427
+- dtbo-citrus.img 204648, sha256
+  6506657fccc5430e618d892271ada7e9d24fccd65224adcb10424c47c440e7bf
+- dtbo-lime.img 204664, sha256
+  9ef0bd5ee33f182db66700555cfcd9f8165354e847b770558651c0951e159464
+- ramdisk.cpio.gz 1180308, sha256
+  921d760bb3251932d44686dabeaa6a46902d67396f6f9124564d6167a28c9019
+- Image.gz sama v1, sha256
+  26dadcd124102e10ea7addd45dcc1bed5e9f403f0179d1eb5720197671f46a8f
+- chime-5.15-display-test-v2.zip 20762544, sha256
+  a1b90faa056fa374984d8eebcb0851ed89a7ea020315fdf07f071f1b390420f8
+  zip test bersih, copy di
+  ~/workspace/kernel-chime-oppo/chime-5.15-display-test-v2.zip
+
+Baca log sesudah restore backup boot+dtbo dan MIUI balik:
+su -c 'ls -la /sys/fs/pstore',
+su -c 'cat /sys/fs/pstore/console-ramoops*',
+su -c 'cat /sys/fs/pstore/pmsg-ramoops*'.
+Tetap bukan bukti boot/display; tes device ditahan Santiago,
+jalur OrangeFox backup boot+dtbo, jangan fastboot boot.

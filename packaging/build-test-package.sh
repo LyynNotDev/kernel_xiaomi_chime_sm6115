@@ -4,7 +4,7 @@
 #   /root/kernel-chime-515/out/arch/arm64/boot/Image
 #   /root/kernel-chime-515/out-dts/{bengal.dtb,citrus,lime...dtbo}
 # Output: /root/kernel-chime-515/pkg/out/ boot.img, dtbo-{citrus,lime}.img,
-#         chime-5.15-display-test.zip, SHA256SUMS.txt
+#         chime-5.15-display-test-v2.zip, SHA256SUMS.txt
 # Binaries are never committed; this script + ramdisk/init are.
 set -euo pipefail
 ROOT=/root/kernel-chime-515
@@ -93,13 +93,13 @@ cp "$HERE/README-TEST.md" README-TEST.md
 sha256sum boot.img dtbo-citrus.img dtbo-lime.img Image.gz \
           ramdisk.cpio.gz > SHA256SUMS.txt
 cat SHA256SUMS.txt
-rm -f chime-5.15-display-test.zip
+rm -f chime-5.15-display-test-v2.zip
 python3 - "$HERE" <<'EOF'
 import os, sys, zipfile
 here = sys.argv[1]
 files = ["boot.img", "dtbo-citrus.img", "dtbo-lime.img",
          "SHA256SUMS.txt", "README-TEST.md"]
-with zipfile.ZipFile("chime-5.15-display-test.zip", "w",
+with zipfile.ZipFile("chime-5.15-display-test-v2.zip", "w",
                      zipfile.ZIP_DEFLATED) as z:
     for name in files:
         z.write(name)
@@ -113,5 +113,5 @@ with zipfile.ZipFile("chime-5.15-display-test.zip", "w",
 print("zip written")
 EOF
 ls -l "$OUT"
-sha256sum "$OUT/chime-5.15-display-test.zip"
+sha256sum "$OUT/chime-5.15-display-test-v2.zip"
 echo PACKAGE_OK
