@@ -1,0 +1,73 @@
+#!/bin/busybox sh
+# chime 5.15 first-boot ramdisk init.
+# Goal: prove the kernel reaches userspace and give a shell + logs.
+# Deliberately mounts NO block device, userdata included. Charging and
+# thermal stay at kernel defaults; nothing here pokes sysfs power nodes.
+/bin/busybox --install -s /bin
+export PATH=/bin
+export HOME=/
+export TERM=linux
+
+mount -t proc proc /proc
+mount -t sysfs sysfs /sys
+mount -t devtmpfs devtmpfs /dev 2>/dev/null
+mkdir -p /dev/pts /tmp /sys/fs/pstore /sys/kernel/config
+mount -t devpts devpts /dev/pts
+mount -t tmpfs tmpfs /tmp
+mount -t pstore pstore /sys/fs/pstore 2>/dev/null
+mount -t configfs configfs /sys/kernel/config 2>/dev/null
+
+# USB gadget ACM serial: shell over USB cable, no display needed.
+# androidboot.usbcontroller=4e00000.dwc3 comes from the boot cmdline.
+UDC=""
+for d in /sys/class/udc/*; do [ -e "$d" ] && UDC=$(basename "$d"); done
+if [ -n "$UDC" ] && [ -d /sys/kernel/config/usb_gadget ]; then
+  G=/sys/kernel/config/usb_gadget/chime
+  mkdir -p "$G/strings/0x409" "$G/configs/c.1/strings/0x409" \
+           "$G/functions/acm.usb0"
+  echo 0x18d1 > "$G/idVendor"
+  echo 0x4ee7 > "$G/idProduct"
+  echo "chime-5.15" > "$G/strings/0x409/serialnumber"
+  echo "LyynPrjkt" > "$G/strings/0x409/manufacturer"
+  echo "chime 5.15 shell" > "$G/strings/0x409/product"
+  echo "ACM serial" > "$G/configs/c.1/strings/0x409/configuration"
+  ln -s "$G/functions/acm.usb0" "$G/configs/c.1/" 2>/dev/null
+  echo "$UDC" > "$G/UDC" 2>/dev/null
+fi
+
+banner() {
+  echo ""
+  echo "=== chime 5.15 first-boot shell ==="
+  uname -a
+  echo "cmdline: $(cat /proc/cmdline)"
+  echo "--- block devices (not mounted) ---"
+  ls /dev/block/by-name 2>/dev/null || ls /dev/mmcblk* 2>/dev/null
+  echo "--- battery (read-only) ---"
+  for b in /sys/class/power_supply/*/capacity \
+           /sys/class/power_supply/*/status; do
+    [ -e "$b" ] && echo "$b: $(cat "$b")"
+  done
+  echo "--- pstore ---"
+  ls /sys/fs/pstore 2>/dev/null
+  echo "commands: dmesg | tail -100, cat /proc/partitions,"
+  echo "          ls /sys/class/power_supply, reboot -f, poweroff -f"
+  echo "userdata is NOT mounted. do not mount it rw."
+  echo ""
+}
+banner > /dev/console 2>&1
+dmesg | tail -50 > /dev/console 2>&1
+
+# Shell on USB ACM if it came up, respawn forever.
+if [ -e /dev/ttyGS0 ]; then
+  ( while true; do
+      banner > /dev/ttyGS0 2>&1
+      setsid sh -c 'exec sh </dev/ttyGS0 >/dev/ttyGS0 2>&1'
+      sleep 1
+    done ) &
+fi
+
+# Main shell on the kernel console (serial UART / framebuffer).
+while true; do
+  setsid sh -c 'exec sh </dev/console >/dev/console 2>&1'
+  sleep 1
+done

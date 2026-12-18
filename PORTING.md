@@ -272,3 +272,84 @@ repo, cuma source + dokumen):
   diubah/dimatikan, termasuk daftar OPLUS mati, WERROR mati,
   DEBUG_INFO_BTF mati, FRAME_WARN=4096, dan 18 provider =y
   di atas. Tidak ada defconfig vendor yang diedit.
+
+## 7. Milestone ramdisk + packaging (2026-12-18)
+
+Santiago: "Gas ndor, lanjut ramdisk + packaging". Packaging saja,
+tidak flash ke device, belum tes boot, jangan klaim bisa boot.
+
+### Ukuran partisi + format, terverifikasi
+
+- Partisi boot chime 134217728 (128 MiB), dtbo 16777216 (16 MiB),
+  header v2, pagesize 4096, base 0x0, kernel offset 0x8000,
+  ramdisk 0x01000000, second 0xf00000, tags 0x100,
+  dtb 0x01f00000, Image.gz, ramdisk LZ4 di ROM:
+  `crdroidandroid/android_device_xiaomi_chime` BoardConfig.mk.
+  TWRP tree `frstprjkt/device_xiaomi_chime-recovery` sepakat
+  (boot/recovery 128 MiB, header v2, offset sama).
+- Kernel compression gzip terbukti di chime: Valeryn release zip
+  isinya Image.gz 18608493 byte (decompressed 40378384), dan
+  BOARD_KERNEL_IMAGE_NAME := Image.gz di device tree. Jadi Image
+  5.15 50387456 byte di-gzip jadi 21391046, tidak perlu trim
+  config: boot.img total 22773760, cuma 17,0% partisi boot.
+  Tidak ada simbol config yang dimatikan milestone ini.
+- dtbo format Valeryn (diparse dari boards/{citrus,lime}/dtbo.img
+  di zip vanilla): dt_table 1 entry, id=0, rev=0, custom nol,
+  page 4096, version 0, per-device (bukan gabungan). Paket ini
+  meniru persis: dtbo-citrus.img 65457, dtbo-lime.img 65473,
+  0,4% partisi dtbo. dtb di boot.img bengal.dtb polos 192664,
+  sama pola dengan dtb.img Valeryn (satu FDT).
+
+### Ramdisk shell
+
+- busybox 1.36.1 arm64 static dibangun dari source resmi
+  busybox.net di VPS (tarball sha256
+  b8cc24c9574d809e7279c3be349795c5d5ceb6fdf19ca709f80cde50e47de314,
+  binary sha256
+  e4a1bea463582b71aeedf8ebe511f9bf195f3f832df7255e6462c2e89f9849db,
+  defconfig + CONFIG_STATIC=y, CONFIG_TC mati karena applet tc
+  tidak build lawan header kernel sekarang). Bukan binary unduhan.
+- init di `packaging/ramdisk/init`: mount proc/sys/devtmpfs/
+  devpts/tmpfs/pstore/configfs, USB gadget ACM serial
+  (shell di /dev/ttyGS0) + shell console, banner uname/cmdline/
+  block device/battery read-only, dmesg tail. TIDAK mount block
+  device apa pun, userdata termasuk. Charging/thermal default
+  kernel, tidak ada sysfs power yang disentuh.
+- Ramdisk cpio newc + gzip 1178194 byte (CONFIG_RD_GZIP=y;
+  LZ4 juga didukung config tapi gzip cukup dan tanpa tool extra).
+- Log: console ttyMSM0 + earlycon qcom_geni 0x4a90000, USB ACM,
+  pstore/ramoops (CONFIG_PSTORE_RAM=y) dimount di /sys/fs/pstore.
+
+### Paket tes OrangeFox
+
+`packaging/build-test-package.sh` di VPS (tmux lyyncode-build
+window chime515) menghasilkan di /root/kernel-chime-515/pkg/out/:
+
+- boot.img 22773760, sha256
+  d9d292af88f2a13bd004cda7f71f75a33e3c6ee695ada691659da9ade8eaa619
+- dtbo-citrus.img 65457, sha256
+  ea9a85614ddcfea2e3bd75b32eae8c56a150d6a6a6fe4b65c9933164d001d28c
+- dtbo-lime.img 65473, sha256
+  4b9cf2256f3ac628cde50c78fee0e39e488233322a5405a5c2673be20c6b3eb9
+- chime-5.15-firstboot-test.zip 22546731, sha256
+  634a363bba7bce028cee86535f001120d113eac601b4a61312591d1cb78c56a7
+
+Header boot.img diparse balik: magic ANDROID!, header v2,
+header_size 1660, kernel/ramdisk/dtb size + alamat sesuai offset
+di atas, os_version 12.0.0 patch 2023-05. Zip flashable
+OrangeFox: update-binary shell script cek device citrus/lime,
+verifikasi sha256 payload, cek ukuran vs partisi, dd boot +
+dtbo yang cocok, tidak sentuh partisi lain, tidak flash vbmeta
+(prasyarat vbmeta verification mati seperti setup Valeryn).
+Instruksi lengkap di packaging/README-TEST.md: backup penuh
+boot + dtbo dulu, flash, restore kalau bootloop. JANGAN
+fastboot boot (pengalaman Santiago, lihat section 6).
+
+Binary hasil build tidak masuk repo; yang ke-commit cuma
+packaging/ (mkbootimg.py, mkdtboimg.py, ramdisk/init,
+orangefox/, build-test-package.sh, README-TEST.md) + dokumen ini.
+
+Risiko tersisa: ABL mau tidaknya load 5.15 + dtb port ini belum
+terbukti, reserved-memory vs firmware belum dicek di hardware,
+battery data masih MTP, display/touch/camera/audio/WiFi/LTE
+belum diport. Keputusan tes di Santiago.
