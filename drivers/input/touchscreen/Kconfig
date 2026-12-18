@@ -1370,3 +1370,20 @@ source "drivers/input/touchscreen/oplus_touchscreen_v2/Kconfig"
 source "drivers/input/touchscreen/touch_custom/Kconfig"
 
 endif
+
+config TOUCHSCREEN_FT8719
+	bool "FocalTech FT8719 touchscreen (chime SPI CS0)"
+	depends on SPI
+	default n
+	help
+	  FocalTech FT8719/FT8720M touch on chime (citrus/lime),
+	  ported from MiCode lime-q-oss. Say Y for chime bring-up.
+
+config TOUCHSCREEN_NT36672A
+	bool "Novatek NT36672A touchscreen (chime SPI CS1)"
+	depends on SPI
+	default n
+	help
+	  Novatek NT36672A/D host-download touch on chime
+	  (citrus/lime), ported from MiCode lime-q-oss. Needs
+	  novatek_ts_fw.bin firmware at runtime. Say Y for chime.

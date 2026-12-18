@@ -353,3 +353,221 @@ Risiko tersisa: ABL mau tidaknya load 5.15 + dtb port ini belum
 terbukti, reserved-memory vs firmware belum dicek di hardware,
 battery data masih MTP, display/touch/camera/audio/WiFi/LTE
 belum diport. Keputusan tes di Santiago.
+
+## 8. Milestone display + touch + backlight (2026-12-18)
+
+Santiago menahan tes device: HP satu-satunya, phone-only, takut
+brick. Milestone ini build + packaging saja, TIDAK flash, display/
+touch/backlight BELUM terbukti jalan di hardware. Jangan klaim
+sebaliknya.
+
+### Display driver (techpack)
+
+- `vendor/qcom/opensource/display-drivers` dari modules OPPO
+  @667936b7129dad552ec9b081d146c34b1f0e926d (377 file) dicopy utuh
+  ke `techpack/display/`, source-nya ikut ke-commit supaya build
+  reproducible dari repo ini (binary hasil build tetap tidak).
+  Tambahan kita: `techpack/Makefile`, `techpack/display/Kconfig`
+  (DRM_MSM tristate), dan `msm/msm_fbdev.c` port upstream buat
+  fbcon (adaptasi msm_gem_new + msm_framebuffer_init +
+  msm_gem_get_iova(bo, priv->kms->aspace)).
+- Tabrakan upstream diselesaikan: drivers/gpu/drm/Kconfig source
+  msm/Kconfig diganti techpack/display/Kconfig, baris obj msm/ di
+  drivers/gpu/drm/Makefile dihapus. Makefile root: drivers-y
+  tambah techpack/, blok -DOPLUS_FEATURE_DISPLAY dan
+  -DOPLUS_BUG_STABILITY dihapus (CHG_BASIC + OEM_BOOT_MODE tetap).
+- msm/Kbuild: obj-m jadi obj-$(CONFIG_DRM_MSM), KBUILD_EXTRA_SYMBOLS
+  dan -Werror dihapus, include clk qcom ke $(srctree),
+  DISPLAY_ROOT diexport + default. config/gki_bengaldisp.conf:
+  DRM_OPLUS=n, DRM_OPLUS_NOTIFY=n, export OPLUS_FEATURE_DISPLAY_*
+  dan PXLW_IRIS dihapus.
+- Fix compile tanpa OPLUS: sde_hw_ctl.h fallback include
+  sde_fence.h, guard blok OPLUS ungated di sde_encoder.c dan
+  dsi_panel.c, stub lcd_bias di msm_drv.c, hapus include
+  linux/ion.h (msm_gem.c, msm_gem_prime.c), definisi lokal
+  shutdown_flag + tp_gesture_enable_notifier di dsi_panel.c
+  (provider-nya kode OPlus yang mati).
+- Fragment chime_GKI.config tambah DRM_MSM/VT/VT_CONSOLE/FB/
+  DRM_FBDEV_EMULATION/FRAMEBUFFER_CONSOLE =y, plus provider yang
+  harus ikut built-in karena display built-in: QCOM_LAZY_MAPPING,
+  QCOM_DMABUF_HEAPS, QCOM_MEM_BUF(_DEV), QCOM_VA_MINIDUMP =y
+  (sebelumnya =m, link vmlinux gagal undefined symbol).
+- Full LTO link OOM-killed ld.lld di VPS build 8 GB setelah
+  objek display/touch masuk (anon-rss 5,6 GB). Fragment pindah ke
+  CONFIG_LTO_CLANG_THIN=y. Itu sebab Image menyusut dari
+  50387456 ke 41744896 byte.
+
+### Panel + backlight DTS
+
+- 6 panel aktif chime urutan persis default list Valeryn:
+  td4330-truly-v2-vid, ft8719-truly-vid, ft8720m-xinli-v2,
+  nt36672d-tianma-v2, nt36672a-truly-v2, nt36672d-xinli-v2,
+  semua 1080x2340@60. td4330 OPPO 1080x2280 bukan panel chime,
+  tidak dipakai. td4330-cmd/nt36672a-tianma/nt36525/r66451 dibuang.
+- Normalisasi nt36672*: reset-sequence <1 10>,<0 10>,<1 20>,
+  select-clocks pll_byte_clk0/pll_dsi_clk0 semua panel,
+  phy-timings nt36672d byte-array, status-command cell ditulis
+  ulang byte-array [06 01 00 00 00 00 01 0A] (panel td4330/ft8719
+  mempertahankan bentuk Valeryn [06 01 00 01 ...]), dyn-clk-enable.
+- sde_dsi: TE gpio81, reset gpio85 per panel, bklight-en gpio99,
+  vddio L9A + lab lcdb_ldo_vreg + ibb lcdb_ncp_vreg, supply
+  lab/ibb min 4600000, bl_ctrl_pwm pwms pm6125_pwm period 100us,
+  bl 1..4095 (ft8720m brightness-max 255). Pinctrl
+  sde_dsi_active/suspend gpio82 diganti 85, lcm_power_enable
+  gpio99, pmi632_gpios disp_pins gpio6 output-low. Connectors
+  <&sde_dsi &smmu_sde_sec &smmu_sde_unsec>. Node oplus_display_dev
+  dibuang (DRM_OPLUS=n); daftar panel konsisten di
+  qcom,dsi-default-panel dan msm_notifier.
+- DTS di devicetree/chime/: bengal-sde-common.dtsi + bengal-sde.dtsi
+  verbatim OPPO @667936b7, 6 file panel, chime-display.dtsi
+  gabungan adaptasi chime (termasuk MP criteria Novatek dari donor
+  Valeryn), di-include overlay citrus/lime. Satu dtbo per device,
+  panel nempel &mdss_mdp, fdtoverlay merge OK, bootargs merged
+  terverifikasi console=tty0 (bug lama: chosen di root overlay
+  plugin diabaikan fdtoverlay, diperbaiki lewat &{/chosen}).
+  Warning dtc yang tersisa kelas reg_format/unit_address/graph_port
+  dari DTS vendor QCOM + fragment overlay, bukan error.
+- Backlight: sgm37603a_bl@36 (qcom,sgm37603a_bl) + lm36923@36
+  (ti,lm36923), dua-duanya &qupv3_se1_i2c reg 0x36, satu terpasang
+  per varian. Driver lm36923 ada (LEDS_LM3692X=y). BLOCKER:
+  SGM37603A tidak punya driver di tree ini, di lime-q, maupun di
+  Valeryn (cuma node DTS di ketiganya). Node tetap masuk DTS;
+  brightness utama lewat bl_ctrl_pwm. Varian ber-SGM37603A mungkin
+  backlight-nya tidak nyala sampai driver diport/ditulis.
+
+### Touch
+
+- Jalur hidup SPI &qupv3_se2_spi, bukan Synaptics TCM (node I2C-nya
+  commented out di donor, tidak diport). FT8719 CS0 6MHz
+  focaltech,fts irq93 reset103 (panel ft8719+ft8720m), NT36672A
+  CS1 9.6MHz novatek,NVT-ts-spi irq93 reset103 (panel
+  td4330+nt36672d-tianma+nt36672a-truly+nt36672d-xinli). Supplies
+  touch_vddio L9A, touch_lab lcdb_ldo, touch_ibb lcdb_ncp.
+  Pinctrl donor pin 80/71 salah, diganti label baru gpio93/103.
+- Source dari lime-q Xiaomi_Kernel_OpenSource
+  drivers/input/touchscreen/{FT8719,NT36672A} (31 file), built-in
+  bool =y. Driver Valeryn tidak ter-checkout lokal jadi beda
+  ukuran file Valeryn vs lime-q dan tp_common.c Valeryn tidak bisa
+  dibandingkan; itu unknown yang dicatat, bukan ditebak.
+- API 4.19 ke 5.15: proc_ops, set_fs/get_fs ke kernel_read/write,
+  do_gettimeofday ke ktime, fb notifier/early_suspend diganti
+  panel_event_notifier_register(PANEL_EVENT_NOTIFICATION_PRIMARY,
+  PANEL_EVENT_NOTIFIER_CLIENT_PRIMARY_TOUCH) event BLANK/UNBLANK
+  early_trigger, guard NT CONFIG_FB ke CONFIG_DRM,
+  FTS_AUTO_UPGRADE_EN=0. Stub header baru include/linux/hqsysfs.h
+  dan include/linux/spi/spi-geni-qcom.h. Probe yang panel-nya tidak
+  cocok return -EPROBE_DEFER (built-in order: touch bisa probe
+  sebelum display; varian salah tetap deferred, itu gate-nya).
+- BLOCKER firmware: NT butuh novatek_ts_fw.bin di /lib/firmware
+  ramdisk (host download, delay 14s). Blob tidak ditemukan di
+  donor/vendor lokal maupun VPS, dan tidak diunduh acak dari
+  internet. Path disiapkan di ramdisk init (mkdir /lib/firmware);
+  tanpa blob, varian Novatek touch-nya kemungkinan tidak jalan.
+  FT8719 tidak butuh blob. xiaomi_touchfeature defer.
+
+### Sinyal fisik ramdisk (LED RGB, bukan vibrator)
+
+Vibrator HP Santiago rusak, jadi sinyal fisik TIDAK mengandalkan
+vibrator. Driver LEDS_QTI_TRI_LED + PWM_QTI_LPG =y, node
+pmi632_rgb (qcom,tri-led red/green/blue) terverifikasi ada di dtbo
+hasil merge. Pola init: biru kedip selama init jalan, hijau solid
+shell siap, merah solid init gagal; trigger timer dimatikan dulu,
+semua best-effort tidak menggagalkan boot. Fallback kalau RGB
+absent: torch LED flash (LEDS_QPNP_FLASH_V2=y) kedip. Vibrator
+tetap built-in (LEDS_QPNP_VIBRATOR_LDO=y) tapi bukan sinyal.
+Console tty0 ditambah, shell respawn di ttyGS0 + tty0 + console.
+Sinyal fisik tidak menggantikan backup boot+dtbo.
+
+Feasible di atas kertas (driver + DTS + config nyambung), belum
+ada bukti hardware karena tes ditahan.
+
+### ABL citrus (analisis, binary tidak di-commit)
+
+Provenance: abl.elf dari paket firmware 14.0.2 latest, versi sama
+dengan MIUI di HP Santiago, bukan dump partisi yang sedang
+booting. File tidak sensitif, tapi binary tetap tidak masuk repo;
+di sini cuma kesimpulannya.
+
+abl.elf 208896 byte, sha256 fed5735b..., ELF32 ARM signed QCOM,
+3 program header, LOAD 0x30000 @0x9fa00000, hash/cert segment
+Xiaomi Attestation/Root CA. Payload UEFI FV LZMA di offset
+0x3078, decompress 897224 byte, LinuxLoader AARCH64 DEBUG_CLANG35,
+build path product/citrus, string citrus + pcba J19s/c. Ini abl
+partition utuh gaya signed ELF, bukan potongan acak.
+
+String terdekompresi membuktikan: parsing header ANDROID! +
+VNDRBOOT, print header version, recovery dtbo, decompress kernel
+gzip, appended DTB handling, seleksi dtbo match qcom,msm-id +
+qcom,board-id major/minor + pmic-id, cmdline
+androidboot.dtbo_idx/dtb_idx, AVB2 vbmeta + unlocked continue
+boot, fastboot app.
+
+Tidak membuktikan: header v2 spesifik diterima (perlu disassembly
+LoadBootImageHeader), nilai board-id persis unit Santiago, cmdline
+default console. Batas itu jujur dicatat; jangan dibaca sebagai
+jaminan boot.img kita diterima ABL.
+
+### Referensi metode: Akedore-NEO
+
+https://github.com/umrsrn1318/akedore-neo kernel 5.4 beryllium
+base Sony sdm845, driver port 4.19, non-GKI built-in, flash zip
+recovery backup boot, fix freeze-after-sleep black screen + hang
+logo first boot. Referensi metode saja; driver SDM845 tidak
+ditempel ke SM6115.
+
+### Build + paket display-test
+
+Build VPS tmux lyyncode-build window chime515
+(packaging/build-chime515.sh), BUILD_EXIT=0:
+
+- Image 41744896, sha256
+  cdb2ba07bbe9b267d85c72054cf4d692d9bf27e6fd3287bd5a8691c696120171
+- Linux version 5.15.149-chime-5.15 (root@lyyncode)
+  (Ubuntu clang version 18.1.3) #10 SMP PREEMPT
+- bengal.dtb 192664, sha256
+  f0b2eec8311a739a4fa4902e371b724ed56831b35f7d66c868eb5fa2fb6bfe6b
+- boot.img 20942848 (15,6% partisi), sha256
+  68e4e7ffe3aa548780c35a4c60db43530f3a177647f0e72be388e4af869f8711
+- dtbo-citrus.img 204263 (1,2%), sha256
+  9bebafeccd212f6bdda650a17928e66d7a81dfb6527501e3b0cfd0575a8386f1
+- dtbo-lime.img 204279 (1,2%), sha256
+  80dbd3371f3cb12660ff436b3cb90f76095c6816e548a3f3709ca035f5e8e1e5
+- chime-5.15-display-test.zip 20761034, sha256
+  630ee779a6fdf55af6fda27619cd8e5a4d40a7e21474e3c3e11ff0945473b62d
+
+Zip test bersih (testzip None), isi boot.img + dtbo citrus/lime +
+SHA256SUMS + README-TEST + META-INF OrangeFox. Artefak di VPS
+/root/kernel-chime-515/pkg/out/, copy zip di
+~/workspace/kernel-chime-oppo/chime-5.15-display-test.zip.
+Header boot.img v2 page 4096 kernel 19559204 ramdisk 1179518
+dtb 192664. Jalur tes tetap OrangeFox backup boot+dtbo lalu
+flash/restore, JANGAN fastboot boot, vbmeta verification harus
+mati, paket tidak flash vbmeta.
+
+### Audit diff vs base OPPO 3f7fd9b5 (milestone ini)
+
+- Baru: techpack/ (380 file: 377 vendor display-drivers +
+  techpack/Makefile + display/Kconfig + msm/msm_fbdev.c),
+  drivers/input/touchscreen/{FT8719,NT36672A}/ (31 file lime-q),
+  include/linux/hqsysfs.h, include/linux/spi/spi-geni-qcom.h,
+  devicetree/chime/{chime-display,bengal-sde-common,bengal-sde}.dtsi
+  + 6 dsi-panel-*.dtsi, packaging/build-chime515.sh.
+- Diubah dari base: Makefile (drivers-y techpack/, hapus
+  OPLUS_FEATURE_DISPLAY + OPLUS_BUG_STABILITY),
+  drivers/gpu/drm/Kconfig (source techpack), drivers/gpu/drm/Makefile
+  (hapus obj msm/), drivers/input/touchscreen/{Kconfig,Makefile}
+  (FT8719/NT36672A), arch/arm64/configs/vendor/chime_GKI.config,
+  devicetree/chime/{chime-common.dtsi,citrus,lime overlay},
+  packaging/{ramdisk/init,README-TEST.md,build-test-package.sh}.
+- Tidak ada binary/blob asing ke-commit: Image/boot/dtbo/zip,
+  abl.elf, dan novatek_ts_fw.bin (tidak ada) semua di luar repo.
+
+### Risiko tersisa
+
+ABL menerima header v2 + Image.gz + dtb/dtbo kita belum terbukti
+(lihat batas analisis ABL), deteksi panel dari 6 kandidat belum
+terbukti, reserved-memory splash/rdump vs firmware belum dicek di
+hardware, battery data masih MTP, SGM37603A tanpa driver,
+novatek_ts_fw.bin tidak ada, touch varian salah akan deferred
+selamanya (by design), LED RGB belum bukti nyala di unit Santiago.
+Keputusan tes tetap di Santiago.

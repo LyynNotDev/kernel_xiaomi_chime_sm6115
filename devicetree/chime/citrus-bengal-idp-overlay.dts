@@ -7,6 +7,7 @@
 #include "bengal-idp-pmi632.dtsi"
 #include "bengal-thermal-pmi632-overlay.dtsi"
 #include "chime-common.dtsi"
+#include "chime-display.dtsi"
 
 / {
 	model = "Xiaomi POCO M3 (citrus) BENGAL IDP";

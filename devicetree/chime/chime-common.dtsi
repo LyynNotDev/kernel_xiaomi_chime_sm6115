@@ -13,19 +13,18 @@
  * + SMB1355 (Valeryn donor), so the PMI632 nodes must stay. The qrd-nopmi
  * variant drops exactly those.
  *
- * Scope is first boot to a ramdisk shell only: serial console, eMMC,
- * microSD, USB, watchdog, charging. Panel/touch/fingerprint/camera nodes
- * from the Valeryn bengal-idp.dtsi are deliberately not ported yet.
+ * Scope: ramdisk shell (serial + fbcon tty0), eMMC, microSD, USB,
+ * watchdog, charging. Display/touch/backlight nodes live in
+ * chime-display.dtsi; fingerprint/camera not ported yet.
  */
 
 /* serial0 alias already points at qupv3_se4_2uart in bengal.dtsi;
  * restating it here breaks overlay compile (label lives in the base
  * tree, not in this plugin). chosen has no label in bengal.dtsi
- * either, so address it by path through the root fragment. */
-/ {
-	chosen {
-		bootargs = "console=ttyMSM0,115200n8 earlycon=qcom_geni,0x4a90000 qcom_geni_serial.con_enabled=1";
-	};
+ * either, and a bare root /chosen in a plugin overlay is ignored
+ * by fdtoverlay, so reference it by path. */
+&{/chosen} {
+	bootargs = "console=ttyMSM0,115200n8 console=tty0 earlycon=qcom_geni,0x4a90000 qcom_geni_serial.con_enabled=1";
 };
 
 /* GENI UART: only log path before display exists. bengal-idp.dtsi

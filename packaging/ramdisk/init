@@ -1,21 +1,90 @@
 #!/bin/busybox sh
-# chime 5.15 first-boot ramdisk init.
+# chime 5.15 ramdisk init (display milestone).
 # Goal: prove the kernel reaches userspace and give a shell + logs.
 # Deliberately mounts NO block device, userdata included. Charging and
 # thermal stay at kernel defaults; nothing here pokes sysfs power nodes.
+#
+# Physical signal (Santiago is phone-only, no second device, and the
+# vibrator on his unit is broken, so LED is the primary signal):
+#   blue blinking  = init alive, still setting up
+#   green solid    = shell ready
+#   red solid      = init failed
+# PMI632 tri-led RGB via /sys/class/leds/{red,green,blue}. The DTS
+# default trigger is "timer", so kill the trigger before setting
+# brightness. All LED work is best-effort: a missing node must never
+# block boot. Fallback if RGB is absent: blink the PMI632 flash/
+# torch LED at low brightness, else blink panel backlight.
+# This signal does NOT replace a full boot+dtbo backup.
 /bin/busybox --install -s /bin
 export PATH=/bin
 export HOME=/
 export TERM=linux
 
-mount -t proc proc /proc
-mount -t sysfs sysfs /sys
+led_set() {
+  # $1=color $2=brightness
+  d=/sys/class/leds/$1
+  [ -d "$d" ] || return 1
+  echo none > "$d/trigger" 2>/dev/null
+  echo "$2" > "$d/brightness" 2>/dev/null
+}
+led_all_off() {
+  led_set red 0; led_set green 0; led_set blue 0
+}
+led_rgb_present() {
+  [ -d /sys/class/leds/red ] || [ -d /sys/class/leds/green ] || \
+  [ -d /sys/class/leds/blue ]
+}
+signal_fail() {
+  echo "INIT FAILED: $1" > /dev/console 2>/dev/null
+  kill $BLINK_PID 2>/dev/null
+  led_all_off; led_set red 255
+  while true; do sleep 3600; done
+}
+signal_ready() {
+  kill $BLINK_PID 2>/dev/null
+  led_all_off; led_set green 255
+}
+
+mount -t proc proc /proc || signal_fail "mount proc"
+mount -t sysfs sysfs /sys || signal_fail "mount sysfs"
 mount -t devtmpfs devtmpfs /dev 2>/dev/null
-mkdir -p /dev/pts /tmp /sys/fs/pstore /sys/kernel/config
+mkdir -p /dev/pts /tmp /sys/fs/pstore /sys/kernel/config /lib/firmware
 mount -t devpts devpts /dev/pts
 mount -t tmpfs tmpfs /tmp
 mount -t pstore pstore /sys/fs/pstore 2>/dev/null
 mount -t configfs configfs /sys/kernel/config 2>/dev/null
+
+# NT36672A host-download firmware belongs at
+# /lib/firmware/novatek_ts_fw.bin. No blob was found in any donor
+# tree, so none is shipped; the Novatek touch will fail firmware
+# download until a real blob from a chime vendor image is placed
+# there. FT8719 needs no blob.
+
+# Blue blink while setting up (or torch/backlight fallback).
+BLINK_PID=""
+if led_rgb_present; then
+  ( led_all_off
+    while true; do
+      led_set blue 255; sleep 1
+      led_set blue 0; sleep 1
+    done ) &
+  BLINK_PID=$!
+elif [ -d /sys/class/leds/flash ] || [ -d /sys/class/leds/torch ]; then
+  ( while true; do
+      for n in flash torch; do
+        d=/sys/class/leds/$n
+        [ -d "$d" ] || continue
+        echo none > "$d/trigger" 2>/dev/null
+        echo 1 > "$d/brightness" 2>/dev/null
+      done
+      sleep 1
+      for n in flash torch; do
+        echo 0 > /sys/class/leds/$n/brightness 2>/dev/null
+      done
+      sleep 1
+    done ) &
+  BLINK_PID=$!
+fi
 
 # USB gadget ACM serial: shell over USB cable, no display needed.
 # androidboot.usbcontroller=4e00000.dwc3 comes from the boot cmdline.
@@ -37,9 +106,19 @@ fi
 
 banner() {
   echo ""
-  echo "=== chime 5.15 first-boot shell ==="
+  echo "=== chime 5.15 display-test shell ==="
   uname -a
   echo "cmdline: $(cat /proc/cmdline)"
+  echo "--- display ---"
+  ls /dev/dri /dev/fb* 2>/dev/null
+  for b in /sys/class/backlight/*/brightness; do
+    [ -e "$b" ] && echo "$b: $(cat "$b")"
+  done
+  echo "--- leds ---"
+  ls /sys/class/leds 2>/dev/null
+  echo "--- input ---"
+  ls /dev/input 2>/dev/null
+  cat /proc/bus/input/devices 2>/dev/null | grep -i "name="
   echo "--- block devices (not mounted) ---"
   ls /dev/block/by-name 2>/dev/null || ls /dev/mmcblk* 2>/dev/null
   echo "--- battery (read-only) ---"
@@ -57,11 +136,23 @@ banner() {
 banner > /dev/console 2>&1
 dmesg | tail -50 > /dev/console 2>&1
 
+# Shells are about to spawn: green solid.
+signal_ready
+
 # Shell on USB ACM if it came up, respawn forever.
 if [ -e /dev/ttyGS0 ]; then
   ( while true; do
       banner > /dev/ttyGS0 2>&1
       setsid sh -c 'exec sh </dev/ttyGS0 >/dev/ttyGS0 2>&1'
+      sleep 1
+    done ) &
+fi
+
+# Shell on framebuffer console if fbcon came up.
+if [ -e /dev/tty0 ]; then
+  ( while true; do
+      banner > /dev/tty0 2>&1
+      setsid sh -c 'exec sh </dev/tty0 >/dev/tty0 2>&1'
       sleep 1
     done ) &
 fi

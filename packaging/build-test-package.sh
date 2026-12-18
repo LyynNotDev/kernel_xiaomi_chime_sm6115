@@ -4,7 +4,7 @@
 #   /root/kernel-chime-515/out/arch/arm64/boot/Image
 #   /root/kernel-chime-515/out-dts/{bengal.dtb,citrus,lime...dtbo}
 # Output: /root/kernel-chime-515/pkg/out/ boot.img, dtbo-{citrus,lime}.img,
-#         chime-5.15-firstboot-test.zip, SHA256SUMS.txt
+#         chime-5.15-display-test.zip, SHA256SUMS.txt
 # Binaries are never committed; this script + ramdisk/init are.
 set -euo pipefail
 ROOT=/root/kernel-chime-515
@@ -13,7 +13,7 @@ HERE=$(cd "$(dirname "$0")" && pwd)
 OUT=$PKG/out
 mkdir -p "$OUT" "$PKG/ramdisk-root/bin" "$PKG/ramdisk-root/dev" \
          "$PKG/ramdisk-root/proc" "$PKG/ramdisk-root/sys" \
-         "$PKG/ramdisk-root/tmp"
+         "$PKG/ramdisk-root/tmp" "$PKG/ramdisk-root/lib/firmware"
 
 # --- busybox arm64 static, built from official source ---
 BB_VER=1.36.1
@@ -64,7 +64,7 @@ ls -l "$OUT/Image.gz"
 # second 0xf00000, tags 0x100, dtb 0x01f00000, header v2.
 # Boot partition 134217728 (128 MiB), dtbo 16777216 (16 MiB):
 # crdroidandroid/android_device_xiaomi_chime BoardConfig.mk.
-CMDLINE="console=ttyMSM0,115200n8 earlycon=qcom_geni,0x4a90000 qcom_geni_serial.con_enabled=1 androidboot.hardware=qcom androidboot.console=ttyMSM0 androidboot.usbcontroller=4e00000.dwc3 lpm_levels.sleep_disabled=1 msm_rtb.filter=0x237 service_locator.enable=1 swiotlb=2048 androidboot.selinux=permissive"
+CMDLINE="console=ttyMSM0,115200n8 console=tty0 earlycon=qcom_geni,0x4a90000 qcom_geni_serial.con_enabled=1 androidboot.hardware=qcom androidboot.console=ttyMSM0 androidboot.usbcontroller=4e00000.dwc3 lpm_levels.sleep_disabled=1 msm_rtb.filter=0x237 service_locator.enable=1 swiotlb=2048 androidboot.selinux=permissive"
 python3 "$HERE/mkbootimg.py" \
   --kernel "$OUT/Image.gz" --ramdisk "$OUT/ramdisk.cpio.gz" \
   --dtb "$ROOT/out-dts/bengal.dtb" --cmdline "$CMDLINE" \
@@ -93,13 +93,13 @@ cp "$HERE/README-TEST.md" README-TEST.md
 sha256sum boot.img dtbo-citrus.img dtbo-lime.img Image.gz \
           ramdisk.cpio.gz > SHA256SUMS.txt
 cat SHA256SUMS.txt
-rm -f chime-5.15-firstboot-test.zip
+rm -f chime-5.15-display-test.zip
 python3 - "$HERE" <<'EOF'
 import os, sys, zipfile
 here = sys.argv[1]
 files = ["boot.img", "dtbo-citrus.img", "dtbo-lime.img",
          "SHA256SUMS.txt", "README-TEST.md"]
-with zipfile.ZipFile("chime-5.15-firstboot-test.zip", "w",
+with zipfile.ZipFile("chime-5.15-display-test.zip", "w",
                      zipfile.ZIP_DEFLATED) as z:
     for name in files:
         z.write(name)
@@ -113,5 +113,5 @@ with zipfile.ZipFile("chime-5.15-firstboot-test.zip", "w",
 print("zip written")
 EOF
 ls -l "$OUT"
-sha256sum "$OUT/chime-5.15-firstboot-test.zip"
+sha256sum "$OUT/chime-5.15-display-test.zip"
 echo PACKAGE_OK
