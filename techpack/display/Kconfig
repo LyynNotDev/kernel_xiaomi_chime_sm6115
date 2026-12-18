@@ -1,0 +1,16 @@
+# SPDX-License-Identifier: GPL-2.0
+# chime 5.15: vendor display-drivers built-in instead of DLKM.
+# Replaces upstream drivers/gpu/drm/msm (see drivers/gpu/drm/Kconfig).
+
+config DRM_MSM
+	tristate "Qualcomm MSM DRM (vendor SDE/DSI, techpack/display)"
+	depends on DRM && ARCH_QCOM && OF && COMMON_CLK && IOMMU_SUPPORT
+	select DRM_KMS_HELPER
+	select DRM_PANEL
+	select SYNC_FILE
+	help
+	  Vendor SDE/DSI display driver from
+	  oppo-source/android_kernel_modules_and_devicetree_oppo_sm6115
+	  @667936b7 vendor/qcom/opensource/display-drivers, built-in
+	  for chime (citrus/lime) bring-up. Sub-options (SDE, DSI,
+	  rotator, parser) come from config/gki_bengaldisp.conf.
