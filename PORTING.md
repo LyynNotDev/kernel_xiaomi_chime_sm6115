@@ -149,3 +149,126 @@ Blocker tersisa:
 
 Langkah berikutnya: build dtb/dtbo dari vendor tree, ramdisk busybox,
 packaging header v2, tes boot headless di unit citrus.
+
+## 6. Milestone dtb/dtbo + Image pertama (2026-12-18)
+
+Santiago memberi izin eksplisit memproses clone modules OPPO dan
+cleanup disk VPS ("hapus aja semua, kalau yang build an kernel asal
+di push di repo gw mah hapus aja aman"). Yang dihapus cuma 14
+direktori artefak build lama `/root/kernel/out-*` (citrus/lime
+vanilla/bakasu/sukisu/35308/35309 dst, ~64 GB). Repo Valeryn,
+commit lokalnya yang belum ke-push, release-3variant, dan service
+non-kernel tidak disentuh. Disk VPS 97% (sisa 3,8 GB) jadi 29%
+(bebas 68 GB), setelah build Image 32% (bebas 65 GB).
+
+### dtb/dtbo
+
+Overlay citrus/lime dicompile lawan vendor devicetree bengal asli
+dari `android_kernel_modules_and_devicetree_oppo_sm6115`
+@667936b7, dtc dibangun dari `scripts/dtc` tree ini (host gcc,
+NO_YAML). Hasil di VPS `/root/kernel-chime-515/out-dts/`:
+
+- `bengal.dtb` 192.664 byte,
+  sha256 f0b2eec8311a739a4fa4902e371b724ed56831b35f7d66c868eb5fa2fb6bfe6b
+- `citrus-bengal-idp-overlay.dtbo` 65.393 byte,
+  sha256 a11018e0aa822b18e3e99d709aff1f4f873ff7d246143ec0191e07b4fc3f0598
+- `lime-bengal-idp-overlay.dtbo` 65.409 byte,
+  sha256 7b8d333a34af48d5e756aeeb332a57511409f5130c3c54d9777d7065081153fb
+- `fdtoverlay` merge ke bengal.dtb: citrus OK, lime OK
+  (merged 242.342 byte dua-duanya).
+
+Fix skeleton: alias `serial0` dobel dengan bengal.dtsi dihapus,
+`chosen` dialamatkan lewat root fragment karena tidak ada label
+`chosen` di base (itu penyebab fdtoverlay FDT_ERR_NOTFOUND).
+Warning dtc 283 baris, semuanya dari DTS vendor QCOM
+(graph_port, reg_format, unit_address_vs_reg, dst), nol dari
+file chime.
+
+### Image
+
+`make ARCH=arm64 LLVM=1 -j4 Image` di VPS (clang/LLD 18.1.3),
+config gki_defconfig + bengal_GKI + chime_GKI. BUILD_EXIT=0.
+`out/arch/arm64/boot/Image` 50.387.456 byte, sha256
+519b5b2fafc402ce7f3a06e2501d9cf1a8e84664aa3b1cbb2adab88e061c023c,
+string `Linux version 5.15.149-chime-5.15`. Belum packaging
+boot.img, belum tes boot, jangan klaim bisa boot. Image 49 MB
+itu besar buat partisi boot chime, urusan packaging/kompresi
+belum dikerjakan.
+
+Error yang dilewati, urut:
+
+1. `io_uring` frame 2464 dan `rfcomm_run` frame 5696 lawan
+   FRAME_WARN=2048 + WERROR (clang 18 vs toolchain snapshot).
+   Fix fragment: FRAME_WARN=4096, WERROR mati.
+2. `drivers/soc/oplus/boot/Makefile` tidak ada: obj-y tanpa
+   syarat ke direktori symlink vendor yang putus. Fix:
+   guard 5 baris obj-y oplus di drivers/soc/Makefile dengan
+   CONFIG_OPLUS_SYSTEM_KERNEL, dan matikan 16 simbol OPLUS
+   yang masih nyala di fragment.
+3. `uvc_video.c` buf_done tidak terdeklarasi. Fix: deklarasi
+   `bool buf_done;` yang hilang.
+4. `qpnp-power-on.c` struct qpnp_pon incomplete: definisinya
+   digate IS_MODULE(CONFIG_OPLUS_FEATURE_QCOM_PMICWD).
+   Fix header: gate ke CONFIG_INPUT_QPNP_POWER_ON.
+5. `i2c-msm-geni.c` include soc/oplus/system/boot_mode.h
+   redirect ke header vendor yang tidak ada. Fix: stub enum
+   MSM_BOOT_MODE__* di header itu kalau OPLUS mati; include
+   vendor lain (device_info, last_boot_reason,
+   oplus_mm_kevent_fb) diguard di sdhci-msm/qcom_q6v5/
+   fsa4480-i2c, panggilan register_device_proc_for_emmc
+   diguard juga.
+6. Duplicate EXPORT_TRACEPOINT_SYMBOL_GPL binder vendor hook
+   (alloc_oem_binder_struct, binder_transaction_received,
+   free_oem_binder_struct, binder_special_task,
+   binder_free_buf, binder_buffer_release) di vendor_hooks.c.
+   Fix: hapus 6 baris export dobel, sisakan yang pertama.
+7. BTF gagal, pahole tidak ada di VPS. Fix fragment:
+   DEBUG_INFO_BTF mati.
+8. Link vmlinux undefined symbol 3 lapis, consumer built-in
+   lawan provider =m dari bengal_GKI: ipc_log_*, msm_mpm,
+   qcom_smd_*, crypto_qti_*, seb_*_slate,
+   panel_event_notifier_*, msm_minidump_enabled, usbpd_*,
+   devm_regmap_qti_debugfs, qcom_dma_iommu_is_ready, lalu
+   crypto_qti_*_platform, regulator debug/proxy, gdsc,
+   hyp_assign_phys, iommu_logger, glink_spss, seb_rpmsg.
+   Fix fragment: 18 provider diset =y (IPC_LOGGING,
+   QCOM_MPM, RPMSG_QCOM_SMD, QTI_CRYPTO_COMMON, MSM_SEB,
+   QCOM_PANEL_EVENT_NOTIFIER, QCOM_MINIDUMP, USB_PD_POLICY,
+   REGMAP_QTI_DEBUGFS, QCOM_IOMMU_UTIL, QTI_CRYPTO_TZ,
+   REGULATOR_DEBUG_CONTROL, QCOM_GDSC_REGULATOR,
+   QCOM_SECURE_BUFFER, QTI_IOMMU_SUPPORT,
+   RPMSG_QCOM_GLINK_SPSS, MSM_SEB_RPMSG,
+   REGULATOR_PROXY_CONSUMER).
+9. `minidump_log.c:119` static md_align_offset tanpa tipe.
+   Fix: static int.
+
+### Jalur tes device
+
+JANGAN fastboot boot di chime ini. Santiago pernah coba boot
+TWRP begitu: ngedip di logo, tidak mau balik fastboot/recovery,
+bootloop. Jalur tesnya OrangeFox: backup penuh boot + dtbo
+yang jalan sekarang, flash image tes, kalau gagal restore
+backup dari OrangeFox. Tidak ada jalur tes sementara.
+
+### Audit diff vs base OPPO 3f7fd9b5
+
+Semua perubahan kita di branch ini, tidak ada blob/binary asing
+yang ikut ke-commit (Image/dtb/dtbo hasil build tidak masuk
+repo, cuma source + dokumen):
+
+- Baru: PORTING.md, devicetree/chime/{citrus,lime}-overlay.dts,
+  chime-common.dtsi, README, arch/arm64/configs/vendor/
+  chime_GKI.config.
+- Diubah dari base: drivers/soc/Makefile (guard OPLUS),
+  drivers/android/vendor_hooks.c (hapus export dobel),
+  drivers/usb/gadget/function/uvc_video.c (deklarasi buf_done),
+  drivers/input/misc/qpnp-power-on.h lewat
+  include/linux/input/qpnp-power-on.h (gate struct),
+  include/soc/oplus/system/boot_mode.h (stub enum),
+  drivers/mmc/host/sdhci-msm.c, drivers/remoteproc/
+  qcom_q6v5.c, drivers/soc/qcom/fsa4480-i2c.c (guard include
+  vendor), drivers/soc/qcom/minidump_log.c (tipe int).
+- Config: fragment chime_GKI.config satu-satunya tempat simbol
+  diubah/dimatikan, termasuk daftar OPLUS mati, WERROR mati,
+  DEBUG_INFO_BTF mati, FRAME_WARN=4096, dan 18 provider =y
+  di atas. Tidak ada defconfig vendor yang diedit.

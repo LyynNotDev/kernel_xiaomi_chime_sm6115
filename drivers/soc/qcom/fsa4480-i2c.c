@@ -31,7 +31,9 @@
 
 #if IS_ENABLED(CONFIG_OPLUS_FEATURE_MM_FEEDBACK)
 /* Add for switch mode err */
+#ifdef CONFIG_OPLUS_SYSTEM_KERNEL
 #include <soc/oplus/system/oplus_mm_kevent_fb.h>
+#endif
 #endif
 
 #define FSA4480_I2C_NAME	"fsa4480-driver"

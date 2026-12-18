@@ -18,13 +18,13 @@
  * from the Valeryn bengal-idp.dtsi are deliberately not ported yet.
  */
 
+/* serial0 alias already points at qupv3_se4_2uart in bengal.dtsi;
+ * restating it here breaks overlay compile (label lives in the base
+ * tree, not in this plugin). chosen has no label in bengal.dtsi
+ * either, so address it by path through the root fragment. */
 / {
 	chosen {
 		bootargs = "console=ttyMSM0,115200n8 earlycon=qcom_geni,0x4a90000 qcom_geni_serial.con_enabled=1";
-	};
-
-	aliases {
-		serial0 = &qupv3_se4_2uart;
 	};
 };
 

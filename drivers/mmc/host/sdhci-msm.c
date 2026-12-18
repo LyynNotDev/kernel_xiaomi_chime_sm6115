@@ -39,8 +39,12 @@
 #include <linux/qtee_shmbridge.h>
 #include <linux/crypto-qti-common.h>
 #include <linux/suspend.h>
+#ifdef CONFIG_OPLUS_SYSTEM_KERNEL
 #include <soc/oplus/device_info.h>
+#endif
+#ifdef CONFIG_OPLUS_SYSTEM_KERNEL
 #include <soc/oplus/last_boot_reason.h>
+#endif
 
 #if IS_ENABLED(CONFIG_MMC_SDHCI_MSM_SCALING)
 #include "sdhci-msm-scaling.h"
@@ -5364,11 +5368,13 @@ static int sdhci_msm_probe(struct platform_device *pdev)
 		register_trace_android_rvh_partial_init(partial_init, NULL);
 	}
 
+#ifdef CONFIG_OPLUS_SYSTEM_KERNEL
 	if(!strcmp(mmc_hostname(msm_host->mmc), "mmc0")) {
 		pr_err("%s: register emmc device info\n", __func__);
 		register_device_proc_for_emmc("emmc", "emmc_version", msm_host->mmc);
 		set_device_type_for_mmc();
 	}
+#endif
 	return 0;
 
 pm_runtime_disable:

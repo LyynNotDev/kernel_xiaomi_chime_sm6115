@@ -12,7 +12,9 @@
 #include <linux/errno.h>
 #include <linux/types.h>
 
-#if IS_MODULE(CONFIG_OPLUS_FEATURE_QCOM_PMICWD)
+/* OPPO gated these structs on their PMICWD module; chime builds
+ * qpnp-power-on built-in without it, so gate on the driver itself. */
+#if IS_ENABLED(CONFIG_INPUT_QPNP_POWER_ON)
 #include <linux/regulator/driver.h>
 #include <linux/regulator/machine.h>
 #include <linux/regulator/of_regulator.h>

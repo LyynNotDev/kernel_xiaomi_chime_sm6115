@@ -35,7 +35,7 @@ obj-$(CONFIG_OPLUS_FEATURE_MM_FEEDBACK)	+= oplus/multimedia/
 #endif /* OPLUS_FEATURE_MM_FEEDBACK */
 
 #ifdef OPLUS_FEATURE_BOOT
-obj-y += oplus/boot/
+obj-$(CONFIG_OPLUS_SYSTEM_KERNEL) += oplus/boot/
 #endif /* OPLUS_FEATURE_BOOT */
 
 #ifdef OPLUS_FEATURE_MDMFEATURE
@@ -51,18 +51,18 @@ obj-$(CONFIG_OPLUS_DEVICE_IFNO)  +=  oplus/device_info/
 #endif /* OPLUS_FEATURE_TP_BASIC */
 
 #ifdef OPLUS_FEATURE_DFT
-obj-y += oplus/dft/
+obj-$(CONFIG_OPLUS_SYSTEM_KERNEL) += oplus/dft/
 #endif /* ifdef OPLUS_FEATURE_DFT */
 
 #ifdef OPLUS_FEATURE_SENSOR_SMEM
-obj-y                            += oplus/sensor/
+obj-$(CONFIG_OPLUS_SYSTEM_KERNEL) += oplus/sensor/
 #endif
 
 #ifdef OPLUS_FEATURE_DFR
-obj-y += oplus/dfr/
+obj-$(CONFIG_OPLUS_SYSTEM_KERNEL) += oplus/dfr/
 #endif /* OPLUS_FEATURE_DFR */
 
 obj-$(CONFIG_OPLUS_FEATURE_MIDAS_GKI) += oplus/midas/
 
-obj-y     += oplus/storage/
+obj-$(CONFIG_OPLUS_SYSTEM_KERNEL) += oplus/storage/
 
