@@ -102,4 +102,12 @@ source "drivers/staging/qlge/Kconfig"
 
 source "drivers/staging/wfx/Kconfig"
 
+source "vendor/qcom/opensource/wlan/qcacld-3.0/Kconfig"
+
+source "vendor/qcom/opensource/wlan/platform/icnss2/Kconfig"
+source "vendor/qcom/opensource/wlan/platform/cnss2/Kconfig"
+source "vendor/qcom/opensource/wlan/platform/cnss_utils/Kconfig"
+source "vendor/qcom/opensource/wlan/platform/cnss_prealloc/Kconfig"
+source "vendor/qcom/opensource/wlan/platform/cnss_genl/Kconfig"
+
 endif # STAGING
