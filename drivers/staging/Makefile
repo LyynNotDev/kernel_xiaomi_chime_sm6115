@@ -46,3 +46,4 @@ obj-$(CONFIG_WFX)		+= wfx/
 obj-$(CONFIG_QCA_CLD_WLAN) += ../../vendor/qcom/opensource/wlan/qcacld-3.0/
 
 obj-y += ../../vendor/qcom/opensource/wlan/platform/
+
