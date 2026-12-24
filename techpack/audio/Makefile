@@ -1,73 +1,79 @@
-# auto-detect subdirs
-ifeq ($(CONFIG_ARCH_SDXPOORWILLS), y)
-include $(srctree)/techpack/audio/config/sdxpoorwillsauto.conf
-export $(shell sed 's/=.*//' $(srctree)/techpack/audio/config/sdxpoorwillsauto.conf)
-endif
-ifeq ($(CONFIG_ARCH_SM8150), y)
-include $(srctree)/techpack/audio/config/sm8150auto.conf
-export $(shell sed 's/=.*//' $(srctree)/techpack/audio/config/sm8150auto.conf)
-endif
-ifeq ($(CONFIG_ARCH_SDMSHRIKE), y)
-include $(srctree)/techpack/audio/config/sm8150auto.conf
-export $(shell sed 's/=.*//' $(srctree)/techpack/audio/config/sm8150auto.conf)
-endif
-ifeq ($(CONFIG_ARCH_KONA), y)
-include $(srctree)/techpack/audio/config/konaauto.conf
-export $(shell sed 's/=.*//' $(srctree)/techpack/audio/config/konaauto.conf)
-endif
-ifeq ($(CONFIG_ARCH_LITO), y)
-include $(srctree)/techpack/audio/config/litoauto.conf
-export $(shell sed 's/=.*//' $(srctree)/techpack/audio/config/litoauto.conf)
-endif
+# in-tree build: pull the per-ARCH audio config when built as part of the kernel
 ifeq ($(CONFIG_ARCH_BENGAL), y)
 include $(srctree)/techpack/audio/config/bengalauto.conf
 export $(shell sed 's/=.*//' $(srctree)/techpack/audio/config/bengalauto.conf)
-endif
-ifeq ($(CONFIG_ARCH_SDM660), y)
-include $(srctree)/techpack/audio/config/sdm660auto.conf
-export $(shell sed 's/=.*//' $(srctree)/techpack/audio/config/sdm660auto.conf)
+LINUXINCLUDE += -include $(srctree)/techpack/audio/config/bengalautoconf.h
 endif
 
-# Use USERINCLUDE when you must reference the UAPI directories only.
-USERINCLUDE     += \
-                -I$(srctree)/techpack/audio/include/uapi \
-                -I$(srctree)/techpack/audio/include
+ifeq ($(TARGET_SUPPORT), lemans)
+KBUILD_OPTIONS := CONFIG_SND_SOC_AUTO=y
+KBUILD_OPTIONS += CONFIG_SND_SOC_SA8255=m
+endif
 
-# Use LINUXINCLUDE when you must reference the include/ directory.
-# Needed to be compatible with the O= option
-LINUXINCLUDE    += \
-                -I$(srctree)/techpack/audio/include/uapi \
-                -I$(srctree)/techpack/audio/include
+ifeq ($(AUTO_GVM), yes)
+KBUILD_OPTIONS += CONFIG_SND_SOC_AUTO=y
+KBUILD_OPTIONS += CONFIG_SND_SOC_GVM=y
+endif
 
-ifeq ($(CONFIG_ARCH_SDXPOORWILLS), y)
-LINUXINCLUDE    += \
-                -include $(srctree)/techpack/audio/config/sdxpoorwillsautoconf.h
+ifeq ($(TARGET_SUPPORT), $(filter $(TARGET_SUPPORT), sdxpinn sdxpinn-cpe-wkk sdxbaagha))
+
+AUDIO_ROOT=$(KERNEL_SRC)/$(M)
+UAPI_OUT=$(KERNEL_SRC)/$(M)
+HEADER_INSTALL_DIR=$(KERNEL_SRC)/kernel_platform/msm-kernel/scripts
+KERNEL_BINARY_DIR=$(KERNEL_SRC)/
+
+KBUILD_OPTIONS := AUDIO_ROOT=$(AUDIO_ROOT)
+KBUILD_OPTIONS += MODNAME=audio
+KBUILD_OPTIONS += UAPI_OUT=$(UAPI_OUT)
+
+AUDIO_KERNEL_HEADERS_PATH1 =  $(shell ls ./include/uapi/audio/linux/*.h)
+AUDIO_KERNEL_HEADERS_PATH3 =  $(shell ls ./include/uapi/audio/sound/*.h)
+
+ifeq ($(TARGET_SUPPORT), sdxpinn)
+KBUILD_OPTIONS += CONFIG_ARCH_SDXPINN=y
 endif
-ifeq ($(CONFIG_ARCH_SM8150), y)
-LINUXINCLUDE    += \
-                -include $(srctree)/techpack/audio/config/sm8150autoconf.h
+
+ifeq ($(TARGET_SUPPORT), sdxpinn-cpe-wkk)
+KBUILD_OPTIONS += CONFIG_ARCH_SDXPINN=y
 endif
-ifeq ($(CONFIG_ARCH_SDMSHRIKE), y)
-LINUXINCLUDE    += \
-                -include $(srctree)/techpack/audio/config/sm8150autoconf.h
+
+ifeq ($(TARGET_SUPPORT), sdxbaagha)
+KBUILD_OPTIONS += CONFIG_ARCH_SDXBAAGHA=y
 endif
-ifeq ($(CONFIG_ARCH_KONA), y)
-LINUXINCLUDE    += \
-                -include $(srctree)/techpack/audio/config/konaautoconf.h
+
+subdir-ccflags-y += -I$(AUDIO_ROOT)/include/uapi/
+subdir-ccflags-y += -I$(AUDIO_ROOT)/include/uapi/
+
+obj-m := ipc/
+obj-m += dsp/
+obj-m += soc/
+obj-m += asoc/
+obj-m += asoc/codecs/
+obj-m += asoc/codecs/wcd934x/
+obj-m += asoc/codecs/lpass-cdc/
+
+define PROCESS_HEADERS
+	$(foreach name,$(1),$(shell cd $(KERNEL_BINARY_DIR) && $(KERNEL_SRC)/kernel_platform/msm-kernel/scripts/headers_install.sh $(2)$(name) $(3)$(name)))
+endef
+
+all:
+	$(MAKE) -C $(KERNEL_SRC) M=$(M) modules $(KBUILD_OPTIONS)
+
+modules_install:
+	$(MAKE) INSTALL_MOD_STRIP=1 -C $(KERNEL_SRC) M=$(M) modules_install
+
+else
+
+M=$(PWD)
+AUDIO_ROOT=$(KERNEL_SRC)/$(M)
+
+KBUILD_OPTIONS+=  AUDIO_ROOT=$(AUDIO_ROOT)
+
+all: clean modules
+
+clean:
+	$(MAKE) -C $(KERNEL_SRC) M=$(M) clean
+
+%:
+	$(MAKE) -C $(KERNEL_SRC) M=$(M) $@ $(KBUILD_OPTIONS)
 endif
-ifeq ($(CONFIG_ARCH_LITO), y)
-LINUXINCLUDE    += \
-                -include $(srctree)/techpack/audio/config/litoautoconf.h
-endif
-ifeq ($(CONFIG_ARCH_BENGAL), y)
-LINUXINCLUDE    += \
-                -include $(srctree)/techpack/audio/config/bengalautoconf.h
-endif
-ifeq ($(CONFIG_ARCH_SDM660), y)
-LINUXINCLUDE    += \
-                -include $(srctree)/techpack/audio/config/sdm660autoconf.h
-endif
-obj-y += soc/
-obj-y += dsp/
-obj-y += ipc/
-obj-y += asoc/

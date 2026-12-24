@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-2.0-only
-/* Copyright (c) 2015-2020, The Linux Foundation. All rights reserved.
+/* Copyright (c) 2015-2021, The Linux Foundation. All rights reserved.
+ * Copyright (c) 2022 Qualcomm Innovation Center, Inc. All rights reserved.
  */
 #include <linux/module.h>
 #include <linux/init.h>
@@ -18,6 +19,7 @@
 #include <linux/firmware.h>
 #include <linux/completion.h>
 #include <linux/soc/qcom/fsa4480-i2c.h>
+#include <linux/usb/typec.h>
 #include <sound/soc.h>
 #include <sound/jack.h>
 #include <asoc/msm-cdc-pinctrl.h>
@@ -25,6 +27,20 @@
 #include "wcd-mbhc-legacy.h"
 #include "wcd-mbhc-adc.h"
 #include <asoc/wcd-mbhc-v2-api.h>
+#if IS_ENABLED(CONFIG_OPLUS_FEATURE_MM_FEEDBACK)
+#include <soc/oplus/system/oplus_mm_kevent_fb.h>
+#endif
+
+static const unsigned int mbhc_ext_dev_supported_table[] = {
+	EXTCON_JACK_MICROPHONE,
+	EXTCON_JACK_HEADPHONE,
+	EXTCON_JACK_LINE_OUT,
+	EXTCON_MECHANICAL,
+	EXTCON_NONE,
+};
+
+struct mutex hphl_pa_lock;
+struct mutex hphr_pa_lock;
 
 void wcd_mbhc_jack_report(struct wcd_mbhc *mbhc,
 			  struct snd_soc_jack *jack, int status, int mask)
@@ -33,6 +49,7 @@ void wcd_mbhc_jack_report(struct wcd_mbhc *mbhc,
 }
 EXPORT_SYMBOL(wcd_mbhc_jack_report);
 
+#if IS_ENABLED(CONFIG_AUDIO_QGKI)
 static void __hphocp_off_report(struct wcd_mbhc *mbhc, u32 jack_status,
 				int irq)
 {
@@ -70,6 +87,7 @@ static void hphlocp_off_report(struct wcd_mbhc *mbhc, u32 jack_status)
 	__hphocp_off_report(mbhc, SND_JACK_OC_HPHL,
 			    mbhc->intr_ids->hph_left_ocp);
 }
+#endif /* CONFIG_AUDIO_QGKI */
 
 static void wcd_program_hs_vref(struct wcd_mbhc *mbhc)
 {
@@ -302,19 +320,39 @@ out_micb_en:
 			wcd_enable_curr_micbias(mbhc, WCD_MBHC_EN_PULLUP);
 		else
 			/* enable current source and disable mb, pullup*/
+			#ifndef OPLUS_ARCH_EXTENDS
+			/* 1.Modify for some headset button not work after headset mic
+			 * stop use.(ex: stop recording, hangup voice call without plug
+			 * out headset).
+			 * 2. Modify for headphone wrong detect as headset.1247369.
+			 * step: plug out headset when recording or in voice call,
+			 * then plug in a headphone, it detect as headset.
+			 */
 			wcd_enable_curr_micbias(mbhc, WCD_MBHC_EN_CS);
+			#else /* OPLUS_ARCH_EXTENDS */
+			{
+				pr_info("%s: current_plug %d\n", __func__, mbhc->current_plug);
+				if (mbhc->current_plug == MBHC_PLUG_TYPE_HEADSET) {
+					wcd_enable_curr_micbias(mbhc, WCD_MBHC_EN_MB);
+				} else {
+					wcd_enable_curr_micbias(mbhc, WCD_MBHC_EN_CS);
+				}
+			}
+			#endif /* OPLUS_ARCH_EXTENDS */
 
 		/* configure cap settings properly when micbias is disabled */
 		if (mbhc->mbhc_cb->set_cap_mode)
 			mbhc->mbhc_cb->set_cap_mode(component, micbias1, false);
 		break;
 	case WCD_EVENT_PRE_HPHL_PA_OFF:
-		mutex_lock(&mbhc->hphl_pa_lock);
 		break;
 	case WCD_EVENT_POST_HPHL_PA_OFF:
+		mutex_lock(&hphl_pa_lock);
 		clear_bit(WCD_MBHC_HPHL_PA_OFF_ACK, &mbhc->hph_pa_dac_state);
+#if IS_ENABLED(CONFIG_AUDIO_QGKI)
 		if (mbhc->hph_status & SND_JACK_OC_HPHL)
 			hphlocp_off_report(mbhc, SND_JACK_OC_HPHL);
+#endif /* CONFIG_AUDIO_QGKI */
 		clear_bit(WCD_MBHC_EVENT_PA_HPHL, &mbhc->event_state);
 		/* check if micbias is enabled */
 		if (micbias2)
@@ -323,16 +361,18 @@ out_micb_en:
 		else
 			/* Disable micbias, pullup & enable cs */
 			wcd_enable_curr_micbias(mbhc, WCD_MBHC_EN_CS);
-		mutex_unlock(&mbhc->hphl_pa_lock);
+		mutex_unlock(&hphl_pa_lock);
 		clear_bit(WCD_MBHC_ANC0_OFF_ACK, &mbhc->hph_anc_state);
 		break;
 	case WCD_EVENT_PRE_HPHR_PA_OFF:
-		mutex_lock(&mbhc->hphr_pa_lock);
 		break;
 	case WCD_EVENT_POST_HPHR_PA_OFF:
+		mutex_lock(&hphr_pa_lock);
 		clear_bit(WCD_MBHC_HPHR_PA_OFF_ACK, &mbhc->hph_pa_dac_state);
+#if IS_ENABLED(CONFIG_AUDIO_QGKI)
 		if (mbhc->hph_status & SND_JACK_OC_HPHR)
 			hphrocp_off_report(mbhc, SND_JACK_OC_HPHR);
+#endif /* CONFIG_AUDIO_QGKI */
 		clear_bit(WCD_MBHC_EVENT_PA_HPHR, &mbhc->event_state);
 		/* check if micbias is enabled */
 		if (micbias2)
@@ -341,7 +381,7 @@ out_micb_en:
 		else
 			/* Disable micbias, pullup & enable cs */
 			wcd_enable_curr_micbias(mbhc, WCD_MBHC_EN_CS);
-		mutex_unlock(&mbhc->hphr_pa_lock);
+		mutex_unlock(&hphr_pa_lock);
 		clear_bit(WCD_MBHC_ANC1_OFF_ACK, &mbhc->hph_anc_state);
 		break;
 	case WCD_EVENT_PRE_HPHL_PA_ON:
@@ -398,9 +438,23 @@ EXPORT_SYMBOL(wcd_cancel_btn_work);
 bool wcd_swch_level_remove(struct wcd_mbhc *mbhc)
 {
 	u16 result2 = 0;
+	#if IS_ENABLED(CONFIG_OPLUS_HS_G_DET)
+	bool ret;
+	pr_debug("%s: enter, usbc_analog_status=%d\n",
+		__func__, mbhc->usbc_analog_status);
 
+	if (mbhc->mbhc_cfg->usbc_hs_g_det_support) {
+		ret = (mbhc->usbc_analog_status) ? false : true;
+	} else {
+		WCD_MBHC_REG_READ(WCD_MBHC_SWCH_LEVEL_REMOVE, result2);
+		ret = (result2) ? true : false;
+	}
+	pr_debug("%s: ret =%d\n", __func__, ret);
+	return ret;
+	#else
 	WCD_MBHC_REG_READ(WCD_MBHC_SWCH_LEVEL_REMOVE, result2);
 	return (result2) ? true : false;
+	#endif /* CONFIG_OPLUS_HS_G_DET */
 }
 EXPORT_SYMBOL(wcd_swch_level_remove);
 
@@ -412,22 +466,22 @@ static void wcd_mbhc_clr_and_turnon_hph_padac(struct wcd_mbhc *mbhc)
 	WCD_MBHC_REG_READ(WCD_MBHC_HPH_CNP_WG_TIME, wg_time);
 	wg_time += 1;
 
-	mutex_lock(&mbhc->hphr_pa_lock);
+	mutex_lock(&hphr_pa_lock);
 	if (test_and_clear_bit(WCD_MBHC_HPHR_PA_OFF_ACK,
 			       &mbhc->hph_pa_dac_state)) {
 		pr_debug("%s: HPHR clear flag and enable PA\n", __func__);
 		WCD_MBHC_REG_UPDATE_BITS(WCD_MBHC_HPHR_PA_EN, 1);
 		pa_turned_on = true;
 	}
-	mutex_unlock(&mbhc->hphr_pa_lock);
-	mutex_lock(&mbhc->hphl_pa_lock);
+	mutex_unlock(&hphr_pa_lock);
+	mutex_lock(&hphl_pa_lock);
 	if (test_and_clear_bit(WCD_MBHC_HPHL_PA_OFF_ACK,
 			       &mbhc->hph_pa_dac_state)) {
 		pr_debug("%s: HPHL clear flag and enable PA\n", __func__);
 		WCD_MBHC_REG_UPDATE_BITS(WCD_MBHC_HPHL_PA_EN, 1);
 		pa_turned_on = true;
 	}
-	mutex_unlock(&mbhc->hphl_pa_lock);
+	mutex_unlock(&hphl_pa_lock);
 
 	if (pa_turned_on) {
 		pr_debug("%s: PA was turned on by MBHC and not by DAPM\n",
@@ -525,6 +579,12 @@ void wcd_mbhc_hs_elec_irq(struct wcd_mbhc *mbhc, int irq_type,
 
 	WCD_MBHC_RSC_ASSERT_LOCKED(mbhc);
 
+	#ifdef OPLUS_ARCH_EXTENDS
+	/* Add for log */
+	pr_info("%s: enter irq_type: %d, enable: %d\n",
+		__func__, irq_type, enable);
+	#endif /* OPLUS_ARCH_EXTENDS */
+
 	if (irq_type == WCD_MBHC_ELEC_HS_INS)
 		irq = mbhc->intr_ids->mbhc_hs_ins_intr;
 	else if (irq_type == WCD_MBHC_ELEC_HS_REM)
@@ -553,6 +613,7 @@ void wcd_mbhc_report_plug(struct wcd_mbhc *mbhc, int insertion,
 	struct snd_soc_component *component = mbhc->component;
 	bool is_pa_on = false;
 	u8 fsm_en = 0;
+	int extdev_type = 0;
 
 	WCD_MBHC_RSC_ASSERT_LOCKED(mbhc);
 
@@ -568,10 +629,22 @@ void wcd_mbhc_report_plug(struct wcd_mbhc *mbhc, int insertion,
 		if (wcd_cancel_btn_work(mbhc)) {
 			pr_debug("%s: button press is canceled\n", __func__);
 		} else if (mbhc->buttons_pressed) {
+			#ifndef OPLUS_ARCH_EXTENDS
+			/* Modify for headset detect */
 			pr_debug("%s: release of button press%d\n",
 				 __func__, jack_type);
 			wcd_mbhc_jack_report(mbhc, &mbhc->button_jack, 0,
 					    mbhc->buttons_pressed);
+			#else /* OPLUS_ARCH_EXTENDS */
+			pr_info("%s: release of button press%d\n",
+				 __func__, jack_type);
+			/* Modified for supporting line control earphone volume key
+				up/down */
+			if (mbhc->buttons_pressed & (SND_JACK_BTN_2 | SND_JACK_BTN_3)) {
+				wcd_mbhc_jack_report(mbhc, &mbhc->button_jack, 0,
+					    mbhc->buttons_pressed);
+			}
+			#endif /* OPLUS_ARCH_EXTENDS */
 			mbhc->buttons_pressed &=
 				~WCD_MBHC_JACK_BUTTON_MASK;
 		}
@@ -594,13 +667,22 @@ void wcd_mbhc_report_plug(struct wcd_mbhc *mbhc, int insertion,
 
 		mbhc->hph_type = WCD_MBHC_HPH_NONE;
 		mbhc->zl = mbhc->zr = 0;
+		#ifndef OPLUS_ARCH_EXTENDS
+		/* Modify for necessary log */
 		pr_debug("%s: Reporting removal %d(%x)\n", __func__,
 			 jack_type, mbhc->hph_status);
+		#else /* OPLUS_ARCH_EXTENDS */
+		pr_info("%s: Reporting removal %d(%x)\n", __func__,
+			 jack_type, mbhc->hph_status);
+		#endif /* OPLUS_ARCH_EXTENDS */
+
 		wcd_mbhc_jack_report(mbhc, &mbhc->headset_jack,
 				mbhc->hph_status, WCD_MBHC_JACK_MASK);
 		wcd_mbhc_set_and_turnoff_hph_padac(mbhc);
+#if IS_ENABLED(CONFIG_AUDIO_QGKI)
 		hphrocp_off_report(mbhc, SND_JACK_OC_HPHR);
 		hphlocp_off_report(mbhc, SND_JACK_OC_HPHL);
+#endif /* CONFIG_AUDIO_QGKI */
 		mbhc->current_plug = MBHC_PLUG_TYPE_NONE;
 		mbhc->force_linein = false;
 	} else {
@@ -639,6 +721,16 @@ void wcd_mbhc_report_plug(struct wcd_mbhc *mbhc, int insertion,
 					 __func__, mbhc->hph_status);
 				wcd_mbhc_jack_report(mbhc, &mbhc->headset_jack,
 					0, WCD_MBHC_JACK_MASK);
+				if (mbhc->current_plug == MBHC_PLUG_TYPE_HEADPHONE)
+					extdev_type = EXTCON_JACK_HEADPHONE;
+				else if (mbhc->current_plug == MBHC_PLUG_TYPE_HEADSET)
+					extdev_type = EXTCON_JACK_MICROPHONE;
+				else if (mbhc->current_plug == MBHC_PLUG_TYPE_HIGH_HPH)
+					extdev_type = EXTCON_JACK_LINE_OUT;
+				else if (mbhc->current_plug == MBHC_PLUG_TYPE_GND_MIC_SWAP)
+					extdev_type = EXTCON_MECHANICAL;
+
+				extcon_set_state_sync(mbhc->extdev, extdev_type, 0);
 			}
 			if (mbhc->hph_status == SND_JACK_LINEOUT) {
 
@@ -652,9 +744,14 @@ void wcd_mbhc_report_plug(struct wcd_mbhc *mbhc, int insertion,
 						     WCD_MBHC_ELEC_HS_REM,
 						     true);
 			}
+#if IS_ENABLED(CONFIG_AUDIO_QGKI)
 			mbhc->hph_status &= ~(SND_JACK_HEADSET |
 						SND_JACK_LINEOUT |
 						SND_JACK_UNSUPPORTED);
+#else
+			mbhc->hph_status &= ~(SND_JACK_HEADSET |
+						SND_JACK_LINEOUT);
+#endif /* CONFIG_AUDIO_QGKI */
 		}
 
 		if (mbhc->current_plug == MBHC_PLUG_TYPE_HEADSET &&
@@ -664,17 +761,23 @@ void wcd_mbhc_report_plug(struct wcd_mbhc *mbhc, int insertion,
 		/* Report insertion */
 		if (jack_type == SND_JACK_HEADPHONE)
 			mbhc->current_plug = MBHC_PLUG_TYPE_HEADPHONE;
+#if IS_ENABLED(CONFIG_AUDIO_QGKI)
 		else if (jack_type == SND_JACK_UNSUPPORTED)
 			mbhc->current_plug = MBHC_PLUG_TYPE_GND_MIC_SWAP;
+#endif /* CONFIG_AUDIO_QGKI */
 		else if (jack_type == SND_JACK_HEADSET) {
 			mbhc->current_plug = MBHC_PLUG_TYPE_HEADSET;
 			mbhc->jiffies_atreport = jiffies;
-		} else if (jack_type == SND_JACK_LINEOUT) {
+		} else if (jack_type == SND_JACK_LINEOUT)
 			mbhc->current_plug = MBHC_PLUG_TYPE_HIGH_HPH;
-		} else {
+		else {
 			pr_debug("%s: invalid Jack type %d\n",__func__, jack_type);
 		}
 
+		#ifdef OPLUS_ARCH_EXTENDS
+		/* Add for headphone volume match to impedance */
+		if (mbhc->enable_hp_impedance_detect) {
+		#endif /* OPLUS_ARCH_EXTENDS */
 		if (mbhc->mbhc_cb->hph_pa_on_status)
 			is_pa_on = mbhc->mbhc_cb->hph_pa_on_status(component);
 
@@ -699,9 +802,14 @@ void wcd_mbhc_report_plug(struct wcd_mbhc *mbhc, int insertion,
 				mbhc->force_linein = true;
 				mbhc->current_plug = MBHC_PLUG_TYPE_HIGH_HPH;
 				if (mbhc->hph_status) {
+#if IS_ENABLED(CONFIG_AUDIO_QGKI)
 					mbhc->hph_status &= ~(SND_JACK_HEADSET |
 							SND_JACK_LINEOUT |
 							SND_JACK_UNSUPPORTED);
+#else
+					mbhc->hph_status &= ~(SND_JACK_HEADSET |
+							SND_JACK_LINEOUT);
+#endif /* CONFIG_AUDIO_QGKI */
 					wcd_mbhc_jack_report(mbhc,
 							&mbhc->headset_jack,
 							mbhc->hph_status,
@@ -721,15 +829,24 @@ void wcd_mbhc_report_plug(struct wcd_mbhc *mbhc, int insertion,
 			jack_type = SND_JACK_LINEOUT;
 			mbhc->current_plug = MBHC_PLUG_TYPE_HIGH_HPH;
 			if (mbhc->hph_status) {
+#if IS_ENABLED(CONFIG_AUDIO_QGKI)
 				mbhc->hph_status &= ~(SND_JACK_HEADSET |
 						SND_JACK_LINEOUT |
 						SND_JACK_UNSUPPORTED);
+#else
+				mbhc->hph_status &= ~(SND_JACK_HEADSET |
+						SND_JACK_LINEOUT);
+#endif /* CONFIG_AUDIO_QGKI */
 				wcd_mbhc_jack_report(mbhc,
 						&mbhc->headset_jack,
 						mbhc->hph_status,
 						WCD_MBHC_JACK_MASK);
 			}
 		}
+		#ifdef OPLUS_ARCH_EXTENDS
+		/* Add for headphone volume match to impedance */
+		}
+		#endif /* OPLUS_ARCH_EXTENDS */
 
 		mbhc->hph_status |= jack_type;
 
@@ -737,11 +854,23 @@ void wcd_mbhc_report_plug(struct wcd_mbhc *mbhc, int insertion,
 		    mbhc->mbhc_cb->mbhc_micb_ramp_control)
 			mbhc->mbhc_cb->mbhc_micb_ramp_control(component, false);
 
+		#ifndef OPLUS_ARCH_EXTENDS
+		/* Modify for log */
 		pr_debug("%s: Reporting insertion %d(%x)\n", __func__,
 			 jack_type, mbhc->hph_status);
 		wcd_mbhc_jack_report(mbhc, &mbhc->headset_jack,
 				    (mbhc->hph_status | SND_JACK_MECHANICAL),
 				    WCD_MBHC_JACK_MASK);
+		#else /* OPLUS_ARCH_EXTENDS */
+		pr_info("%s: [1:headphone 3:headset 4:lineout]\n", __func__);
+		pr_info("%s: Reporting insertion jack_type=%d, (hph_status=0x%x)\n",
+			__func__, jack_type, mbhc->hph_status);
+		if (jack_type != SND_JACK_LINEOUT) {
+			wcd_mbhc_jack_report(mbhc, &mbhc->headset_jack,
+				(mbhc->hph_status | SND_JACK_MECHANICAL),
+				WCD_MBHC_JACK_MASK);
+		}
+		#endif /* OPLUS_ARCH_EXTENDS */
 		wcd_mbhc_clr_and_turnon_hph_padac(mbhc);
 	}
 	pr_debug("%s: leave hph_status %x\n", __func__, mbhc->hph_status);
@@ -750,6 +879,11 @@ EXPORT_SYMBOL(wcd_mbhc_report_plug);
 
 void wcd_mbhc_elec_hs_report_unplug(struct wcd_mbhc *mbhc)
 {
+	#ifdef OPLUS_ARCH_EXTENDS
+	/* Add for log */
+	pr_info("%s: enter\n", __func__);
+	#endif /* OPLUS_ARCH_EXTENDS */
+
 	/* cancel pending button press */
 	if (wcd_cancel_btn_work(mbhc))
 		pr_debug("%s: button press is canceled\n", __func__);
@@ -762,6 +896,7 @@ void wcd_mbhc_elec_hs_report_unplug(struct wcd_mbhc *mbhc)
 
 	pr_debug("%s: Report extension cable\n", __func__);
 	wcd_mbhc_report_plug(mbhc, 1, SND_JACK_LINEOUT);
+	extcon_set_state_sync(mbhc->extdev, EXTCON_JACK_LINE_OUT, 1);
 	/*
 	 * If PA is enabled HPHL schmitt trigger can
 	 * be unreliable, make sure to disable it
@@ -792,16 +927,33 @@ void wcd_mbhc_find_plug_and_report(struct wcd_mbhc *mbhc,
 {
 	bool anc_mic_found = false;
 	enum snd_jack_types jack_type;
+	int ret = 0;
 
 	if (mbhc->deinit_in_progress) {
 		pr_info("%s: mbhc deinit in progess: ignore report\n", __func__);
 		return;
 	}
 
+	#ifndef OPLUS_ARCH_EXTENDS
+	/* Modify for necessary log */
 	pr_debug("%s: enter current_plug(%d) new_plug(%d)\n",
 		 __func__, mbhc->current_plug, plug_type);
+	#else /* OPLUS_ARCH_EXTENDS */
+	pr_info("%s: enter current_plug(%d) new_plug(%d)\n",
+		 __func__, mbhc->current_plug, plug_type);
+	#endif /* OPLUS_ARCH_EXTENDS */
 
 	WCD_MBHC_RSC_ASSERT_LOCKED(mbhc);
+
+	#if IS_ENABLED(CONFIG_OPLUS_HS_G_DET)
+	if (mbhc->mbhc_cfg->usbc_hs_g_det_support &&
+			!mbhc->usbc_analog_status &&
+			plug_type != MBHC_PLUG_TYPE_NONE) {
+		pr_info("%s: usbc_analog_status %d, cable already removed, exit\n",
+			__func__, mbhc->usbc_analog_status);
+		goto exit;
+	}
+	#endif /*CONFIG_OPLUS_HS_G_DET*/
 
 	if (mbhc->current_plug == plug_type) {
 		pr_debug("%s: cable already reported, exit\n", __func__);
@@ -814,12 +966,22 @@ void wcd_mbhc_find_plug_and_report(struct wcd_mbhc *mbhc,
 		 * report a headphone or unsupported
 		 */
 		wcd_mbhc_report_plug(mbhc, 1, SND_JACK_HEADPHONE);
+		ret = extcon_set_state_sync(mbhc->extdev, EXTCON_JACK_HEADPHONE, 1);
 	} else if (plug_type == MBHC_PLUG_TYPE_GND_MIC_SWAP) {
-		if (mbhc->current_plug == MBHC_PLUG_TYPE_HEADPHONE)
+		if (mbhc->current_plug == MBHC_PLUG_TYPE_HEADPHONE) {
 			wcd_mbhc_report_plug(mbhc, 0, SND_JACK_HEADPHONE);
-		if (mbhc->current_plug == MBHC_PLUG_TYPE_HEADSET)
+			ret = extcon_set_state_sync(mbhc->extdev, EXTCON_JACK_HEADPHONE, 0);
+		}
+		if (mbhc->current_plug == MBHC_PLUG_TYPE_HEADSET) {
 			wcd_mbhc_report_plug(mbhc, 0, SND_JACK_HEADSET);
+			ret = extcon_set_state_sync(mbhc->extdev, EXTCON_JACK_MICROPHONE, 0);
+		}
+#if IS_ENABLED(CONFIG_AUDIO_QGKI)
 		wcd_mbhc_report_plug(mbhc, 1, SND_JACK_UNSUPPORTED);
+#endif /* CONFIG_AUDIO_QGKI */
+		 if (mbhc->current_plug == MBHC_PLUG_TYPE_NONE)
+			mbhc->current_plug = MBHC_PLUG_TYPE_GND_MIC_SWAP;
+		ret = extcon_set_state_sync(mbhc->extdev, EXTCON_MECHANICAL, 1);
 	} else if (plug_type == MBHC_PLUG_TYPE_HEADSET) {
 		if (mbhc->mbhc_cfg->enable_anc_mic_detect &&
 		    mbhc->mbhc_fn->wcd_mbhc_detect_anc_plug_type)
@@ -832,10 +994,12 @@ void wcd_mbhc_find_plug_and_report(struct wcd_mbhc *mbhc,
 		 * only report the mic line
 		 */
 		wcd_mbhc_report_plug(mbhc, 1, jack_type);
+		ret = extcon_set_state_sync(mbhc->extdev, EXTCON_JACK_MICROPHONE, 1);
 	} else if (plug_type == MBHC_PLUG_TYPE_HIGH_HPH) {
 		if (mbhc->mbhc_cfg->detect_extn_cable) {
 			/* High impedance device found. Report as LINEOUT */
 			wcd_mbhc_report_plug(mbhc, 1, SND_JACK_LINEOUT);
+			ret = extcon_set_state_sync(mbhc->extdev, EXTCON_JACK_LINE_OUT, 1);
 			pr_debug("%s: setup mic trigger for further detection\n",
 				 __func__);
 
@@ -855,13 +1019,19 @@ void wcd_mbhc_find_plug_and_report(struct wcd_mbhc *mbhc,
 					     true);
 		} else {
 			wcd_mbhc_report_plug(mbhc, 1, SND_JACK_LINEOUT);
+			ret = extcon_set_state_sync(mbhc->extdev, EXTCON_JACK_LINE_OUT, 1);
 		}
 	} else {
 		WARN(1, "Unexpected current plug_type %d, plug_type %d\n",
 		     mbhc->current_plug, plug_type);
 	}
 exit:
+	#ifndef OPLUS_ARCH_EXTENDS
+	/* Modify for necessary log */
 	pr_debug("%s: leave\n", __func__);
+	#else /* OPLUS_ARCH_EXTENDS */
+	pr_info("%s: leave\n", __func__);
+	#endif /* OPLUS_ARCH_EXTENDS */
 }
 EXPORT_SYMBOL(wcd_mbhc_find_plug_and_report);
 
@@ -893,6 +1063,11 @@ static bool wcd_mbhc_moisture_detect(struct wcd_mbhc *mbhc, bool detection_type)
 		mbhc->mbhc_cb->mbhc_moisture_detect_en(mbhc, false);
 	}
 
+	#ifdef OPLUS_ARCH_EXTENDS
+	/* Add for log */
+	pr_info("%s: leave, ret=%d\n", __func__, ret);
+	#endif /* OPLUS_ARCH_EXTENDS */
+
 	return ret;
 }
 
@@ -902,7 +1077,36 @@ static void wcd_mbhc_swch_irq_handler(struct wcd_mbhc *mbhc)
 	bool micbias1 = false;
 	struct snd_soc_component *component = mbhc->component;
 	enum snd_jack_types jack_type;
+	int extdev_type = 0;
 
+	#ifdef OPLUS_ARCH_EXTENDS
+	/* Add for micbias2 */
+	bool micbias2 = false;
+	#endif /* OPLUS_ARCH_EXTENDS */
+
+	#ifdef OPLUS_ARCH_EXTENDS
+	/* Add for Headset detect */
+	if (!mbhc->mbhc_cfg->enable_usbc_analog) {
+	    cancel_delayed_work_sync(&mbhc->hp_detect_work);
+	}
+	#endif /* OPLUS_ARCH_EXTENDS */
+
+	#ifdef OPLUS_ARCH_EXTENDS
+	/* Add for headphone remove issue */
+	if (mbhc->irq_trigger_enable) {
+		pr_info("%s: cancel mech_irq_trigger_dwork\n", __func__);
+		cancel_delayed_work_sync(&mbhc->mech_irq_trigger_dwork);
+	}
+	#endif /* OPLUS_ARCH_EXTENDS */
+
+#ifdef OPLUS_ARCH_EXTENDS
+/* Add for necessary log */
+#undef pr_debug
+#define pr_debug pr_info
+
+#undef dev_dbg
+#define dev_dbg dev_info
+#endif /* OPLUS_ARCH_EXTENDS */
 	dev_dbg(component->dev, "%s: enter\n", __func__);
 	WCD_MBHC_RSC_LOCK(mbhc);
 	mbhc->in_swch_irq_handler = true;
@@ -912,6 +1116,26 @@ static void wcd_mbhc_swch_irq_handler(struct wcd_mbhc *mbhc)
 		pr_debug("%s: button press is canceled\n", __func__);
 
 	WCD_MBHC_REG_READ(WCD_MBHC_MECH_DETECTION_TYPE, detection_type);
+
+	#ifdef OPLUS_ARCH_EXTENDS
+	/* Fix the l_det status when plug out after insertion */
+	if (mbhc->mbhc_cfg->enable_usbc_analog &&
+		mbhc->usbc_l_det_en == false &&
+		/* for gpio detect, donot close L_det */
+		mbhc->headset_detect_mode != 1) {
+		//WCD_MBHC_REG_UPDATE_BITS(WCD_MBHC_MECH_DETECTION_TYPE, 1);
+		if (detection_type) {
+			dev_warn(mbhc->component->dev,
+					"%s: L_DET is disabled, current_plug %d, ignored swch insert irq\n",
+					__func__, mbhc->current_plug);
+			goto done;
+		} else {
+			dev_warn(mbhc->component->dev,
+					"%s: L_DET is disabled, current_plug %d, detection_type %d\n",
+					__func__, mbhc->current_plug, detection_type);
+		}
+	}
+	#endif /* OPLUS_ARCH_EXTENDS */
 
 	/* Set the detection type appropriately */
 	WCD_MBHC_REG_UPDATE_BITS(WCD_MBHC_MECH_DETECTION_TYPE,
@@ -967,8 +1191,20 @@ static void wcd_mbhc_swch_irq_handler(struct wcd_mbhc *mbhc)
 			mbhc->mbhc_cb->enable_mb_source(mbhc, true);
 		mbhc->btn_press_intr = false;
 		mbhc->is_btn_press = false;
+
+		#ifndef OPLUS_ARCH_EXTENDS
+		/* Modify for headset detect */
 		if (mbhc->mbhc_fn)
 			mbhc->mbhc_fn->wcd_mbhc_detect_plug_type(mbhc);
+		#else /* OPLUS_ARCH_EXTENDS */
+		if (mbhc->mbhc_fn){
+			if (mbhc->mbhc_cfg->enable_usbc_analog) {
+				mbhc->mbhc_fn->wcd_mbhc_detect_plug_type(mbhc);
+			}else {
+				schedule_delayed_work(&mbhc->hp_detect_work, msecs_to_jiffies(400));
+			}
+		}
+		#endif /* OPLUS_ARCH_EXTENDS */
 	} else if ((mbhc->current_plug != MBHC_PLUG_TYPE_NONE)
 			&& !detection_type) {
 		/* Disable external voltage source to micbias if present */
@@ -989,9 +1225,15 @@ static void wcd_mbhc_swch_irq_handler(struct wcd_mbhc *mbhc)
 		switch (mbhc->current_plug) {
 		case MBHC_PLUG_TYPE_HEADPHONE:
 			jack_type = SND_JACK_HEADPHONE;
+			extdev_type = EXTCON_JACK_HEADPHONE;
 			break;
 		case MBHC_PLUG_TYPE_GND_MIC_SWAP:
+#if IS_ENABLED(CONFIG_AUDIO_QGKI)
 			jack_type = SND_JACK_UNSUPPORTED;
+#else
+			jack_type = SND_JACK_HEADPHONE;
+#endif /* CONFIG_AUDIO_QGKI */
+			extdev_type = EXTCON_MECHANICAL;
 			break;
 		case MBHC_PLUG_TYPE_HEADSET:
 			/* make sure to turn off Rbias */
@@ -1001,17 +1243,24 @@ static void wcd_mbhc_swch_irq_handler(struct wcd_mbhc *mbhc)
 			/* Pulldown micbias */
 			WCD_MBHC_REG_UPDATE_BITS(WCD_MBHC_PULLDOWN_CTRL, 1);
 			jack_type = SND_JACK_HEADSET;
+			extdev_type = EXTCON_JACK_MICROPHONE;
 			break;
 		case MBHC_PLUG_TYPE_HIGH_HPH:
 			if (mbhc->mbhc_detection_logic == WCD_DETECTION_ADC)
 			    WCD_MBHC_REG_UPDATE_BITS(WCD_MBHC_ELECT_ISRC_EN, 0);
 			mbhc->is_extn_cable = false;
 			jack_type = SND_JACK_LINEOUT;
+			extdev_type = EXTCON_JACK_LINE_OUT;
 			break;
 		default:
 			pr_info("%s: Invalid current plug: %d\n",
 				__func__, mbhc->current_plug);
+#if IS_ENABLED(CONFIG_AUDIO_QGKI)
 			jack_type = SND_JACK_UNSUPPORTED;
+#else
+			jack_type = SND_JACK_HEADPHONE;
+#endif /* CONFIG_AUDIO_QGKI */
+			extdev_type = EXTCON_MECHANICAL;
 			break;
 		}
 		wcd_mbhc_hs_elec_irq(mbhc, WCD_MBHC_ELEC_HS_REM, false);
@@ -1020,12 +1269,38 @@ static void wcd_mbhc_swch_irq_handler(struct wcd_mbhc *mbhc)
 		WCD_MBHC_REG_UPDATE_BITS(WCD_MBHC_ELECT_SCHMT_ISRC, 0);
 		mbhc->extn_cable_hph_rem = false;
 		wcd_mbhc_report_plug(mbhc, 0, jack_type);
+		extcon_set_state_sync(mbhc->extdev, extdev_type, 0);
 
+		#ifdef OPLUS_ARCH_EXTENDS
+		/*Add for force micbias2 disable after report plug out, reduce recording or voice-call noise.
+		 */
+		if (mbhc->mbhc_cb->micbias_enable_status) {
+			micbias2 = mbhc->mbhc_cb->micbias_enable_status(mbhc, MIC_BIAS_2);
+		}
+
+		if (micbias2) {
+			if (mbhc->mbhc_cb->mbhc_micbias_control) {
+				//for wcd93xx codec
+				pr_info("%s: *** micbias2 force disable! ***\n", __func__);
+				WCD_MBHC_REG_UPDATE_BITS(WCD_MBHC_MICB_CTRL, 0);
+			}
+		}
+		#endif /* OPLUS_ARCH_EXTENDS */
+
+		#ifndef OPLUS_ARCH_EXTENDS
 		if (mbhc->mbhc_cfg->enable_usbc_analog) {
+		#else /* OPLUS_ARCH_EXTENDS */
+		/* for gpio detect, donot close L_det */
+		if (mbhc->mbhc_cfg->enable_usbc_analog && mbhc->headset_detect_mode != 1) {
+		#endif /* OPLUS_ARCH_EXTENDS */
 			WCD_MBHC_REG_UPDATE_BITS(WCD_MBHC_L_DET_EN, 0);
 			if (mbhc->mbhc_cb->clk_setup)
 				mbhc->mbhc_cb->clk_setup(
 					mbhc->component, false);
+			#ifdef OPLUS_ARCH_EXTENDS
+			/* Fix the l_det status when plug out after insertion */
+			mbhc->usbc_l_det_en = false;
+			#endif /* OPLUS_ARCH_EXTENDS */
 		}
 
 		if (mbhc->mbhc_cfg->moisture_en ||
@@ -1039,6 +1314,29 @@ static void wcd_mbhc_swch_irq_handler(struct wcd_mbhc *mbhc)
 		}
 
 	} else if (!detection_type) {
+		#ifdef OPLUS_ARCH_EXTENDS
+		/*Add for disable micbias, when insert a HPH_HIGH device and detect as special
+		 *headset device(micbias_enable is true), then remove device before report
+		 *headset type, the micbias will remain enable.
+		 */
+		if (mbhc->micbias_enable) {
+			pr_info("%s: Need to disable MIC_BIAS_2\n", __func__);
+			if (mbhc->mbhc_cb->mbhc_micbias_control)
+				mbhc->mbhc_cb->mbhc_micbias_control(
+						component, MIC_BIAS_2,
+						MICB_DISABLE);
+			if (mbhc->mbhc_cb->mbhc_micb_ctrl_thr_mic)
+				mbhc->mbhc_cb->mbhc_micb_ctrl_thr_mic(
+						component,
+						MIC_BIAS_2, false);
+			if (mbhc->mbhc_cb->set_micbias_value) {
+				mbhc->mbhc_cb->set_micbias_value(component);
+				WCD_MBHC_REG_UPDATE_BITS(WCD_MBHC_MICB_CTRL, 0);
+			}
+			mbhc->micbias_enable = false;
+		}
+		#endif /* OPLUS_ARCH_EXTENDS */
+
 		/* Disable external voltage source to micbias if present */
 		if (mbhc->mbhc_cb->enable_mb_source)
 			mbhc->mbhc_cb->enable_mb_source(mbhc, false);
@@ -1046,6 +1344,22 @@ static void wcd_mbhc_swch_irq_handler(struct wcd_mbhc *mbhc)
 		WCD_MBHC_REG_UPDATE_BITS(WCD_MBHC_FSM_EN, 0);
 		WCD_MBHC_REG_UPDATE_BITS(WCD_MBHC_BTN_ISRC_CTL, 0);
 		mbhc->extn_cable_hph_rem = false;
+
+		#ifdef OPLUS_ARCH_EXTENDS
+		/* Fix the l_det status when plug out after insertion */
+		if (mbhc->mbhc_cfg->enable_usbc_analog && mbhc->usbc_l_det_en == true &&
+			mbhc->usbc_mode != TYPEC_ACCESSORY_AUDIO &&
+			/* for gpio detect, donot close L_det */
+			(mbhc->headset_detect_mode != 1)) {
+			dev_info(mbhc->component->dev,
+				"%s: usbc analog audio removed, disable L_DET\n", __func__);
+			WCD_MBHC_REG_UPDATE_BITS(WCD_MBHC_L_DET_EN, 0);
+			if (mbhc->mbhc_cb->clk_setup)
+				mbhc->mbhc_cb->clk_setup(
+					mbhc->component, false);
+			mbhc->usbc_l_det_en = false;
+		}
+		#endif /* OPLUS_ARCH_EXTENDS */
 	}
 
 done:
@@ -1054,12 +1368,49 @@ done:
 	pr_debug("%s: leave\n", __func__);
 }
 
+#if IS_ENABLED(CONFIG_OPLUS_HS_G_DET)
+static void wcd_usbc_dev_det_irq_handler(struct wcd_mbhc *mbhc)
+{
+	bool detection_type = 0;
+	int ret = -1;
+
+	pr_info("%s: enter\n", __func__);
+
+	WCD_MBHC_RSC_LOCK(mbhc);
+
+	WCD_MBHC_REG_READ(WCD_MBHC_MECH_DETECTION_TYPE,
+		detection_type);
+	pr_info("%s: detection_type:%d\n", __func__, detection_type);
+
+	if (detection_type == 1) {
+		ret = gpio_direction_output(mbhc->usbc_insert_pin, 0);
+		pr_info("%s: tregger cc-interrupt ret:%d\n", __func__, ret);
+	} else {
+		ret = gpio_direction_output(mbhc->usbc_insert_pin, 1);
+		pr_info("%s: disable cc-interrupt ret:%d\n", __func__, ret);
+	}
+
+	/* Set the detection type appropriately */
+	WCD_MBHC_REG_UPDATE_BITS(WCD_MBHC_MECH_DETECTION_TYPE,
+		!detection_type);
+
+	WCD_MBHC_RSC_UNLOCK(mbhc);
+}
+#endif /* CONFIG_OPLUS_HS_G_DET */
+
 static irqreturn_t wcd_mbhc_mech_plug_detect_irq(int irq, void *data)
 {
 	int r = IRQ_HANDLED;
 	struct wcd_mbhc *mbhc = data;
 
+#ifdef OPLUS_ARCH_EXTENDS
+/* Add for necessary log */
+#undef pr_debug
+#define pr_debug pr_info
+#endif /* OPLUS_ARCH_EXTENDS */
+
 	pr_debug("%s: enter\n", __func__);
+
 	if (mbhc == NULL) {
 		pr_err("%s: NULL irq data\n", __func__);
 		return IRQ_NONE;
@@ -1069,7 +1420,16 @@ static irqreturn_t wcd_mbhc_mech_plug_detect_irq(int irq, void *data)
 		r = IRQ_NONE;
 	} else {
 		/* Call handler */
+		#if IS_ENABLED(CONFIG_OPLUS_HS_G_DET)
+		if (mbhc->mbhc_cfg->usbc_hs_g_det_support == 1 &&
+				gpio_is_valid(mbhc->usbc_insert_pin)) {
+			wcd_usbc_dev_det_irq_handler(mbhc);
+		} else {
+			wcd_mbhc_swch_irq_handler(mbhc);
+		}
+		#else
 		wcd_mbhc_swch_irq_handler(mbhc);
+		#endif /* CONFIG_OPLUS_HS_G_DET */
 		mbhc->mbhc_cb->lock_sleep(mbhc, false);
 	}
 	pr_debug("%s: leave %d\n", __func__, r);
@@ -1082,6 +1442,11 @@ int wcd_mbhc_get_button_mask(struct wcd_mbhc *mbhc)
 	int btn;
 
 	btn = mbhc->mbhc_cb->map_btn_code_to_num(mbhc->component);
+
+	#ifdef OPLUS_ARCH_EXTENDS
+	/* Add for headset button log */
+	pr_info("%s: btn is %d", __func__, btn);
+	#endif /* OPLUS_ARCH_EXTENDS */
 
 	switch (btn) {
 	case 0:
@@ -1115,6 +1480,12 @@ static void wcd_btn_lpress_fn(struct work_struct *work)
 	struct delayed_work *dwork;
 	struct wcd_mbhc *mbhc;
 	s16 btn_result = 0;
+
+#ifdef OPLUS_ARCH_EXTENDS
+/* Add for necessary log */
+#undef pr_debug
+#define pr_debug pr_info
+#endif /* OPLUS_ARCH_EXTENDS */
 
 	pr_debug("%s: Enter\n", __func__);
 
@@ -1161,6 +1532,12 @@ static irqreturn_t wcd_mbhc_btn_press_handler(int irq, void *data)
 	struct wcd_mbhc *mbhc = data;
 	int mask;
 	unsigned long msec_val;
+
+#ifdef OPLUS_ARCH_EXTENDS
+/* Add for necessary log */
+#undef pr_debug
+#define pr_debug pr_info
+#endif /* OPLUS_ARCH_EXTENDS */
 
 	pr_debug("%s: enter\n", __func__);
 	complete(&mbhc->btn_press_compl);
@@ -1212,6 +1589,12 @@ static irqreturn_t wcd_mbhc_release_handler(int irq, void *data)
 	struct wcd_mbhc *mbhc = data;
 	int ret;
 
+#ifdef OPLUS_ARCH_EXTENDS
+/* Add for necessary log */
+#undef pr_debug
+#define pr_debug pr_info
+#endif /* OPLUS_ARCH_EXTENDS */
+
 	pr_debug("%s: enter\n", __func__);
 	WCD_MBHC_RSC_LOCK(mbhc);
 	if (wcd_swch_level_remove(mbhc)) {
@@ -1235,7 +1618,10 @@ static irqreturn_t wcd_mbhc_release_handler(int irq, void *data)
 	 */
 	if (mbhc->mbhc_detection_logic == WCD_DETECTION_LEGACY &&
 		mbhc->current_plug == MBHC_PLUG_TYPE_HEADPHONE) {
+		#ifndef OPLUS_ARCH_EXTENDS
+		/* Delete for headset detect */
 		wcd_mbhc_find_plug_and_report(mbhc, MBHC_PLUG_TYPE_HEADSET);
+		#endif /* OPLUS_ARCH_EXTENDS */
 		goto exit;
 
 	}
@@ -1299,7 +1685,9 @@ static irqreturn_t wcd_mbhc_hphl_ocp_irq(int irq, void *data)
 			mbhc->mbhc_cb->irq_control(mbhc->component,
 						   mbhc->intr_ids->hph_left_ocp,
 						   false);
+#if IS_ENABLED(CONFIG_AUDIO_QGKI)
 			mbhc->hph_status |= SND_JACK_OC_HPHL;
+#endif /* CONFIG_AUDIO_QGKI */
 			wcd_mbhc_jack_report(mbhc, &mbhc->headset_jack,
 					    mbhc->hph_status,
 					    WCD_MBHC_JACK_MASK);
@@ -1342,7 +1730,9 @@ static irqreturn_t wcd_mbhc_hphr_ocp_irq(int irq, void *data)
 		mbhc->mbhc_cb->irq_control(mbhc->component,
 					   mbhc->intr_ids->hph_right_ocp,
 					   false);
+#if IS_ENABLED(CONFIG_AUDIO_QGKI)
 		mbhc->hph_status |= SND_JACK_OC_HPHR;
+#endif /* CONFIG_AUDIO_QGKI */
 		wcd_mbhc_jack_report(mbhc, &mbhc->headset_jack,
 				    mbhc->hph_status, WCD_MBHC_JACK_MASK);
 	}
@@ -1365,7 +1755,17 @@ static int wcd_mbhc_initialise(struct wcd_mbhc *mbhc)
 	else if (mbhc->mbhc_cb->hph_pull_up_control)
 		mbhc->mbhc_cb->hph_pull_up_control(component, I_DEFAULT);
 	else
+		#ifndef OPLUS_ARCH_EXTENDS
+		/* Modify for improve hp detect when enter water, disable DET internal
+		 * pull up(0xf150), use external hardware pull up.
+		 */
 		WCD_MBHC_REG_UPDATE_BITS(WCD_MBHC_HS_L_DET_PULL_UP_CTRL, 3);
+		#else /* OPLUS_ARCH_EXTENDS */
+		{
+			pr_info("%s: default disable pull up for detection\n", __func__);
+			WCD_MBHC_REG_UPDATE_BITS(WCD_MBHC_HS_L_DET_PULL_UP_CTRL, 0);
+		}
+		#endif /* OPLUS_ARCH_EXTENDS */
 
 	/* Configure for moisture detection when duty cycle is not enabled.
 	 * Otherwise disable moisture detection.
@@ -1397,17 +1797,46 @@ static int wcd_mbhc_initialise(struct wcd_mbhc *mbhc)
 	WCD_MBHC_REG_UPDATE_BITS(WCD_MBHC_SW_HPH_LP_100K_TO_GND, 1);
 	if (mbhc->mbhc_cfg->gnd_det_en && mbhc->mbhc_cb->mbhc_gnd_det_ctrl)
 		mbhc->mbhc_cb->mbhc_gnd_det_ctrl(component, true);
-	WCD_MBHC_REG_UPDATE_BITS(WCD_MBHC_HS_L_DET_PULL_UP_COMP_CTRL, 1);
 
+	#if IS_ENABLED(CONFIG_OPLUS_HS_G_DET)
+	if (!mbhc->mbhc_cfg->usbc_hs_g_det_support) {
+		WCD_MBHC_REG_UPDATE_BITS(WCD_MBHC_HS_L_DET_PULL_UP_COMP_CTRL, 1);
+	} else {
+		/* disable HS_L for HS_G*/
+		WCD_MBHC_REG_UPDATE_BITS(WCD_MBHC_HS_L_DET_PULL_UP_COMP_CTRL, 0);
+	}
+	#else
+	WCD_MBHC_REG_UPDATE_BITS(WCD_MBHC_HS_L_DET_PULL_UP_COMP_CTRL, 1);
+	#endif /* CONFIG_OPLUS_HS_G_DET */
 	/*
 	 * Disable L_DET for USB-C analog audio to avoid spurious interrupts
 	 * when a non-audio accessory is inserted. L_DET_EN sets to 1 when FSA
 	 * I2C driver notifies that ANALOG_AUDIO_ADAPTER is inserted
 	 */
+	#ifndef OPLUS_ARCH_EXTENDS
+	/* for gpio detect, donot close L_det */
 	if (mbhc->mbhc_cfg->enable_usbc_analog)
+	#else /* OPLUS_ARCH_EXTENDS */
+	if (mbhc->mbhc_cfg->enable_usbc_analog && mbhc->headset_detect_mode != 1)
+	#endif /* OPLUS_ARCH_EXTENDS */
 		WCD_MBHC_REG_UPDATE_BITS(WCD_MBHC_L_DET_EN, 0);
 	else
 		WCD_MBHC_REG_UPDATE_BITS(WCD_MBHC_L_DET_EN, 1);
+
+	#if IS_ENABLED(CONFIG_OPLUS_HS_G_DET)
+	if (mbhc->mbhc_cfg->usbc_hs_g_det_support) {
+		/*disable HS_L*/
+		WCD_MBHC_REG_UPDATE_BITS(WCD_MBHC_L_DET_EN, 0);
+		/* enable HS_G*/
+		WCD_MBHC_REG_UPDATE_BITS(WCD_MBHC_GND_DET_EN, 1);
+	}
+	#endif /* CONFIG_OPLUS_HS_G_DET */
+
+	#ifdef OPLUS_ARCH_EXTENDS
+	/* Fix the l_det status when plug out after insertion */
+	mbhc->usbc_l_det_en = false;
+	mbhc->usbc_mode = TYPEC_ACCESSORY_NONE;
+	#endif /* OPLUS_ARCH_EXTENDS */
 
 	if (mbhc->mbhc_cfg->enable_usbc_analog) {
 		/* Insertion debounce set to 48ms */
@@ -1424,10 +1853,19 @@ static int wcd_mbhc_initialise(struct wcd_mbhc *mbhc)
 	mbhc->mbhc_cb->mbhc_bias(component, true);
 	/* enable MBHC clock */
 	if (mbhc->mbhc_cb->clk_setup) {
+		#if IS_ENABLED(CONFIG_OPLUS_HS_G_DET)
+		if (mbhc->mbhc_cfg->enable_usbc_analog &&
+			!mbhc->mbhc_cfg->usbc_hs_g_det_support) {
+			mbhc->mbhc_cb->clk_setup(component, false);
+		} else {
+			mbhc->mbhc_cb->clk_setup(component, true);
+		}
+		#else
 		if (mbhc->mbhc_cfg->enable_usbc_analog)
 			mbhc->mbhc_cb->clk_setup(component, false);
 		else
 			mbhc->mbhc_cb->clk_setup(component, true);
+		#endif /* CONFIG_OPLUS_HS_G_DET */
 	}
 
 	/* program HS_VREF value */
@@ -1579,6 +2017,100 @@ static int wcd_mbhc_set_keycode(struct wcd_mbhc *mbhc)
 	return result;
 }
 
+#ifdef OPLUS_ARCH_EXTENDS
+/* Add for fix headset not correct after ssr */
+static void wcd_mbhc_plug_fix_after_ssr(struct wcd_mbhc *mbhc)
+{
+	unsigned int l_det_en = 0;
+	unsigned int detection_type = 0;
+
+	if (!mbhc) {
+		pr_info("%s: mbhc is NULL!\n", __func__);
+		return;
+	}
+
+	pr_info("%s: plug_before_ssr=%d\n", __func__, mbhc->plug_before_ssr);
+	if (mbhc->plug_before_ssr != MBHC_PLUG_TYPE_NONE) {
+		pr_info("%s: current_plug=%d\n", __func__, mbhc->current_plug);
+		if (mbhc->current_plug == MBHC_PLUG_TYPE_NONE) {
+			WCD_MBHC_REG_READ(WCD_MBHC_MECH_DETECTION_TYPE, detection_type);
+			WCD_MBHC_REG_READ(WCD_MBHC_L_DET_EN, l_det_en);
+			pr_info("%s: detection_type=%d, l_det_en=%d\n", __func__, detection_type, l_det_en);
+			/* If both l_det_en and detection type are set, it means device was
+			 * unplugged during SSR and detection interrupt was not handled.
+			 * So trigger device disconnect */
+			if (detection_type && l_det_en) {
+				/* Set current plug type to the state before SSR */
+				mbhc->current_plug = mbhc->plug_before_ssr;
+
+				pr_info("%s: trigger device disconnect!\n", __func__);
+				wcd_mbhc_swch_irq_handler(mbhc);
+				mbhc->mbhc_cb->lock_sleep(mbhc, false);
+			}
+		}
+
+		//reset to none
+		mbhc->plug_before_ssr = MBHC_PLUG_TYPE_NONE;
+	}
+}
+#endif /* OPLUS_ARCH_EXTENDS */
+
+#if IS_ENABLED(CONFIG_OPLUS_FEATURE_MM_FEEDBACK)
+#define WCD_CHECK_PLUG_IN_IRQ_DELAY    5000//ms
+#define WCD_CHECK_PLUG_OUT_IRQ_DELAY    2000//ms
+
+static void wcd_check_plug_irq_fn(struct work_struct *work)
+{
+	struct delayed_work *dwork;
+	struct wcd_mbhc *mbhc;
+	char buf[MM_KEVENT_MAX_PAYLOAD_SIZE] = {0};
+
+	dwork = to_delayed_work(work);
+	mbhc = container_of(dwork, struct wcd_mbhc, hp_irq_chk_work);
+
+	if (mbhc && mbhc->mbhc_cfg && mbhc->mbhc_cfg->enable_usbc_analog) {
+		pr_debug("%s: mode = %lu, hph_status=%d\n", __func__, mbhc->usbc_mode, mbhc->hph_status);
+
+		if (((mbhc->usbc_mode == TYPEC_ACCESSORY_AUDIO) && (mbhc->hph_status == 0)) || \
+				((mbhc->usbc_mode == TYPEC_ACCESSORY_NONE) && (mbhc->hph_status !=0))) {
+
+			scnprintf(buf, sizeof(buf) - 1, "func@@%s$$typec_mode@@%lu$$hph_status@@%d", \
+					__func__, mbhc->usbc_mode, mbhc->hph_status);
+			upload_mm_fb_kevent_to_atlas_limit(OPLUS_AUDIO_EVENTID_HEADSET_DET, buf, MM_FB_KEY_RATELIMIT_1MIN);
+		}
+	}
+}
+#endif /* OPLUS_FEATURE_MM_FEEDBACK */
+
+#if IS_ENABLED(CONFIG_QCOM_FSA4480_I2C)
+#ifdef OPLUS_ARCH_EXTENDS
+/* Fix the l_det status when plug out after insertion */
+static void wcd_mbhc_usbc_ana_remove_handler(struct wcd_mbhc *mbhc)
+{
+	bool detection_type = 0;
+
+	WCD_MBHC_RSC_LOCK(mbhc);
+	if (mbhc->usbc_l_det_en == true && mbhc->in_swch_irq_handler != true) {
+		WCD_MBHC_REG_READ(WCD_MBHC_MECH_DETECTION_TYPE, detection_type);
+		dev_warn(mbhc->component->dev, "%s: detection_type %d\n", __func__, detection_type);
+		// if detection_type is true, it means the swch insert irq is not triggered
+		// or not handled, so we can disable l_det here, and if the insert irq is trigged
+		// but not handled, we will ignored the irq in the irq handler function.
+		if (detection_type) {
+			dev_warn(mbhc->component->dev,
+				"%s: usbc analog audio removed, force disable L_DET\n",	__func__);
+			WCD_MBHC_REG_UPDATE_BITS(WCD_MBHC_L_DET_EN, 0);
+			//WCD_MBHC_REG_UPDATE_BITS(WCD_MBHC_MECH_DETECTION_TYPE, 1);
+			if (mbhc->mbhc_cb->clk_setup) {
+				mbhc->mbhc_cb->clk_setup(mbhc->component, false);
+			}
+			mbhc->usbc_l_det_en = false;
+		}
+	}
+	WCD_MBHC_RSC_UNLOCK(mbhc);
+}
+#endif /* OPLUS_ARCH_EXTENDS */
+
 static int wcd_mbhc_usbc_ana_event_handler(struct notifier_block *nb,
 					   unsigned long mode, void *ptr)
 {
@@ -1587,16 +2119,318 @@ static int wcd_mbhc_usbc_ana_event_handler(struct notifier_block *nb,
 	if (!mbhc)
 		return -EINVAL;
 
+	#ifndef OPLUS_ARCH_EXTENDS
+	/* Modify for log */
 	dev_dbg(mbhc->component->dev, "%s: mode = %lu\n", __func__, mode);
+	#else /* OPLUS_ARCH_EXTENDS */
+	dev_info(mbhc->component->dev, "%s: mode = %lu\n", __func__, mode);
+	/* Fix the l_det status when plug out after insertion */
+	mbhc->usbc_mode = mode;
+	#endif /* OPLUS_ARCH_EXTENDS */
+	#if IS_ENABLED(CONFIG_OPLUS_FEATURE_MM_FEEDBACK)
+	if (mbhc->mbhc_cfg && mbhc->hp_wake_lock) {
+		cancel_delayed_work_sync(&mbhc->hp_irq_chk_work);
+		if (mode == TYPEC_ACCESSORY_AUDIO) {
+			__pm_wakeup_event(mbhc->hp_wake_lock, msecs_to_jiffies(WCD_CHECK_PLUG_IN_IRQ_DELAY + 10));
+			schedule_delayed_work(&mbhc->hp_irq_chk_work, msecs_to_jiffies(WCD_CHECK_PLUG_IN_IRQ_DELAY));
+		} else if (mbhc->usbc_mode == TYPEC_ACCESSORY_NONE) {
+			__pm_wakeup_event(mbhc->hp_wake_lock, msecs_to_jiffies(WCD_CHECK_PLUG_OUT_IRQ_DELAY + 10));
+			schedule_delayed_work(&mbhc->hp_irq_chk_work, msecs_to_jiffies(WCD_CHECK_PLUG_OUT_IRQ_DELAY));
+		}
+	}
+	#endif /* OPLUS_FEATURE_MM_FEEDBACK */
 
-	if (mode == POWER_SUPPLY_TYPEC_SINK_AUDIO_ADAPTER) {
+	if (mode == TYPEC_ACCESSORY_AUDIO) {
 		if (mbhc->mbhc_cb->clk_setup)
 			mbhc->mbhc_cb->clk_setup(mbhc->component, true);
 		/* insertion detected, enable L_DET_EN */
 		WCD_MBHC_REG_UPDATE_BITS(WCD_MBHC_L_DET_EN, 1);
+		#ifdef OPLUS_ARCH_EXTENDS
+		/* Fix the l_det status when plug out after insertion */
+		mbhc->usbc_l_det_en = true;
+		#endif /* OPLUS_ARCH_EXTENDS */
+	#ifdef OPLUS_ARCH_EXTENDS
+	/* Add for fix headset not correct after ssr */
+	} else {
+		wcd_mbhc_plug_fix_after_ssr(mbhc);
+		/* for gpio detect, donot close L_det */
+		if (mbhc->headset_detect_mode != 1) {
+			/* Fix the l_det status when plug out after insertion */
+			wcd_mbhc_usbc_ana_remove_handler(mbhc);
+		}
+	#endif /* OPLUS_ARCH_EXTENDS */
 	}
 	return 0;
 }
+#else
+static int wcd_mbhc_usbc_ana_event_handler(struct notifier_block *nb,
+					   unsigned long mode, void *ptr)
+{
+	pr_info("%s: mode = %lu, handler not implemented\n", __func__, mode);
+	return 0;
+}
+#endif /* CONFIG_QCOM_FSA4480_I2C */
+
+#if IS_ENABLED(CONFIG_OPLUS_HS_G_DET)
+static void wcd_mbhc_usbc_analog_plug_detect_handler(struct wcd_mbhc *mbhc, bool detection_type)
+{
+	bool micbias1 = false;
+	struct snd_soc_component *component = mbhc->component;
+	enum snd_jack_types jack_type;
+	int extdev_type = 0;
+
+	#ifdef OPLUS_ARCH_EXTENDS
+	/* Add for micbias2 */
+	bool micbias2 = false;
+	#endif /* OPLUS_ARCH_EXTENDS */
+	pr_info("%s: enter\n", __func__);
+	if (mbhc->usbc_analog_status == detection_type) {
+		pr_debug("%s: cable status hasn't changed\n", __func__);
+		return;
+	}
+
+	mbhc->usbc_analog_status = detection_type;
+
+	WCD_MBHC_RSC_LOCK(mbhc);
+	mbhc->in_swch_irq_handler = true;
+
+	/* cancel pending button press */
+	if (wcd_cancel_btn_work(mbhc))
+		pr_debug("%s: button press is canceled\n", __func__);
+
+	pr_info("%s: mbhc->current_plug: %d detection_type: %d\n", __func__,
+			mbhc->current_plug, detection_type);
+	if (mbhc->mbhc_fn->wcd_cancel_hs_detect_plug)
+		mbhc->mbhc_fn->wcd_cancel_hs_detect_plug(mbhc,
+						&mbhc->correct_plug_swch);
+	else
+		pr_info("%s: hs_detect_plug work not cancelled\n", __func__);
+
+	/* Enable micbias ramp */
+	if (mbhc->mbhc_cb->mbhc_micb_ramp_control)
+		mbhc->mbhc_cb->mbhc_micb_ramp_control(component, true);
+
+	if (mbhc->mbhc_cb->micbias_enable_status)
+		micbias1 = mbhc->mbhc_cb->micbias_enable_status(mbhc,
+						MIC_BIAS_1);
+
+	if ((mbhc->current_plug == MBHC_PLUG_TYPE_NONE) &&
+		detection_type) {
+
+		//wcd_mbhc_set_hsj_connect(mbhc, 1);
+		/* If moisture is present, then enable polling, disable
+		 * moisture detection and wait for interrupt
+		 */
+		if (wcd_mbhc_moisture_detect(mbhc, detection_type))
+			goto done;
+
+		/* Make sure MASTER_BIAS_CTL is enabled */
+		mbhc->mbhc_cb->mbhc_bias(component, true);
+
+		if (mbhc->mbhc_cb->mbhc_common_micb_ctrl)
+			mbhc->mbhc_cb->mbhc_common_micb_ctrl(component,
+					MBHC_COMMON_MICB_TAIL_CURR, true);
+
+		if (!mbhc->mbhc_cfg->hs_ext_micbias &&
+		     mbhc->mbhc_cb->micb_internal)
+			/*
+			 * Enable Tx2 RBias if the headset
+			 * is using internal micbias
+			 */
+			mbhc->mbhc_cb->micb_internal(component, 1, true);
+
+		/* Remove micbias pulldown */
+		WCD_MBHC_REG_UPDATE_BITS(WCD_MBHC_PULLDOWN_CTRL, 0);
+		/* Apply trim if needed on the device */
+		if (mbhc->mbhc_cb->trim_btn_reg)
+			mbhc->mbhc_cb->trim_btn_reg(component);
+		/* Enable external voltage source to micbias if present */
+		if (mbhc->mbhc_cb->enable_mb_source)
+			mbhc->mbhc_cb->enable_mb_source(mbhc, true);
+		mbhc->btn_press_intr = false;
+		mbhc->is_btn_press = false;
+
+		#ifndef OPLUS_ARCH_EXTENDS
+		/* Modify for headset detect */
+		if (mbhc->mbhc_fn)
+			mbhc->mbhc_fn->wcd_mbhc_detect_plug_type(mbhc);
+		#else /* OPLUS_ARCH_EXTENDS */
+		if (mbhc->mbhc_fn){
+			if (mbhc->mbhc_cfg->enable_usbc_analog) {
+				mbhc->mbhc_fn->wcd_mbhc_detect_plug_type(mbhc);
+			}else {
+				schedule_delayed_work(&mbhc->hp_detect_work, msecs_to_jiffies(400));
+			}
+		}
+		#endif /* OPLUS_ARCH_EXTENDS */
+	} else if ((mbhc->current_plug != MBHC_PLUG_TYPE_NONE)
+			&& !detection_type) {
+		/* Disable external voltage source to micbias if present */
+		if (mbhc->mbhc_cb->enable_mb_source)
+			mbhc->mbhc_cb->enable_mb_source(mbhc, false);
+		/* Disable HW FSM */
+		WCD_MBHC_REG_UPDATE_BITS(WCD_MBHC_FSM_EN, 0);
+		WCD_MBHC_REG_UPDATE_BITS(WCD_MBHC_BTN_ISRC_CTL, 0);
+		if (mbhc->mbhc_cb->mbhc_common_micb_ctrl)
+			mbhc->mbhc_cb->mbhc_common_micb_ctrl(component,
+					MBHC_COMMON_MICB_TAIL_CURR, false);
+
+		if (mbhc->mbhc_cb->set_cap_mode)
+			mbhc->mbhc_cb->set_cap_mode(component, micbias1, false);
+
+		mbhc->btn_press_intr = false;
+		mbhc->is_btn_press = false;
+		switch (mbhc->current_plug) {
+		case MBHC_PLUG_TYPE_HEADPHONE:
+			jack_type = SND_JACK_HEADPHONE;
+			extdev_type = EXTCON_JACK_HEADPHONE;
+			break;
+		case MBHC_PLUG_TYPE_GND_MIC_SWAP:
+#if IS_ENABLED(CONFIG_AUDIO_QGKI)
+			jack_type = SND_JACK_UNSUPPORTED;
+#else
+			jack_type = SND_JACK_HEADPHONE;
+#endif /* CONFIG_AUDIO_QGKI */
+			extdev_type = EXTCON_MECHANICAL;
+			break;
+		case MBHC_PLUG_TYPE_HEADSET:
+			/* make sure to turn off Rbias */
+			if (mbhc->mbhc_cb->micb_internal)
+				mbhc->mbhc_cb->micb_internal(component,
+							1, false);
+			/* Pulldown micbias */
+			WCD_MBHC_REG_UPDATE_BITS(WCD_MBHC_PULLDOWN_CTRL, 1);
+			jack_type = SND_JACK_HEADSET;
+			extdev_type = EXTCON_JACK_MICROPHONE;
+			break;
+		case MBHC_PLUG_TYPE_HIGH_HPH:
+			if (mbhc->mbhc_detection_logic == WCD_DETECTION_ADC)
+			    WCD_MBHC_REG_UPDATE_BITS(WCD_MBHC_ELECT_ISRC_EN, 0);
+			mbhc->is_extn_cable = false;
+			jack_type = SND_JACK_LINEOUT;
+			extdev_type = EXTCON_JACK_LINE_OUT;
+			break;
+		default:
+			pr_info("%s: Invalid current plug: %d\n",
+				__func__, mbhc->current_plug);
+#if IS_ENABLED(CONFIG_AUDIO_QGKI)
+			jack_type = SND_JACK_UNSUPPORTED;
+#else
+			jack_type = SND_JACK_HEADPHONE;
+#endif /* CONFIG_AUDIO_QGKI */
+			extdev_type = EXTCON_MECHANICAL;
+			break;
+		}
+		wcd_mbhc_hs_elec_irq(mbhc, WCD_MBHC_ELEC_HS_REM, false);
+		wcd_mbhc_hs_elec_irq(mbhc, WCD_MBHC_ELEC_HS_INS, false);
+		WCD_MBHC_REG_UPDATE_BITS(WCD_MBHC_ELECT_DETECTION_TYPE, 1);
+		WCD_MBHC_REG_UPDATE_BITS(WCD_MBHC_ELECT_SCHMT_ISRC, 0);
+		mbhc->extn_cable_hph_rem = false;
+		wcd_mbhc_report_plug(mbhc, 0, jack_type);
+		extcon_set_state_sync(mbhc->extdev, extdev_type, 0);
+
+		#ifdef OPLUS_ARCH_EXTENDS
+		/*Add for force micbias2 disable after report plug out, reduce recording or voice-call noise.
+		 */
+		if (mbhc->mbhc_cb->micbias_enable_status) {
+			micbias2 = mbhc->mbhc_cb->micbias_enable_status(mbhc, MIC_BIAS_2);
+		}
+
+		if (micbias2) {
+			if (mbhc->mbhc_cb->mbhc_micbias_control) {
+				//for wcd93xx codec
+				pr_info("%s: *** micbias2 force disable! ***\n", __func__);
+				WCD_MBHC_REG_UPDATE_BITS(WCD_MBHC_MICB_CTRL, 0);
+			}
+		}
+		#endif /* OPLUS_ARCH_EXTENDS */
+
+		if (mbhc->mbhc_cfg->moisture_en ||
+		    mbhc->mbhc_cfg->moisture_duty_cycle_en) {
+			if (mbhc->mbhc_cb->mbhc_moisture_polling_ctrl)
+				mbhc->mbhc_cb->mbhc_moisture_polling_ctrl(mbhc,
+									false);
+			if (mbhc->mbhc_cb->mbhc_moisture_detect_en)
+				mbhc->mbhc_cb->mbhc_moisture_detect_en(mbhc,
+									false);
+		}
+		//wcd_mbhc_set_hsj_connect(mbhc, 0);
+
+	} else if (!detection_type) {
+		#ifdef OPLUS_ARCH_EXTENDS
+		/*Add for disable micbias, when insert a HPH_HIGH device and detect as special
+		 *headset device(micbias_enable is true), then remove device before report
+		 *headset type, the micbias will remain enable.
+		 */
+		if (mbhc->micbias_enable) {
+			pr_info("%s: Need to disable MIC_BIAS_2\n", __func__);
+			if (mbhc->mbhc_cb->mbhc_micbias_control)
+				mbhc->mbhc_cb->mbhc_micbias_control(
+						component, MIC_BIAS_2,
+						MICB_DISABLE);
+			if (mbhc->mbhc_cb->mbhc_micb_ctrl_thr_mic)
+				mbhc->mbhc_cb->mbhc_micb_ctrl_thr_mic(
+						component,
+						MIC_BIAS_2, false);
+			if (mbhc->mbhc_cb->set_micbias_value) {
+				mbhc->mbhc_cb->set_micbias_value(component);
+				WCD_MBHC_REG_UPDATE_BITS(WCD_MBHC_MICB_CTRL, 0);
+			}
+			mbhc->micbias_enable = false;
+		}
+		#endif /* OPLUS_ARCH_EXTENDS */
+
+		/* Disable external voltage source to micbias if present */
+		if (mbhc->mbhc_cb->enable_mb_source)
+			mbhc->mbhc_cb->enable_mb_source(mbhc, false);
+		/* Disable HW FSM */
+		WCD_MBHC_REG_UPDATE_BITS(WCD_MBHC_FSM_EN, 0);
+		WCD_MBHC_REG_UPDATE_BITS(WCD_MBHC_BTN_ISRC_CTL, 0);
+		mbhc->extn_cable_hph_rem = false;
+	}
+
+done:
+	mbhc->in_swch_irq_handler = false;
+	WCD_MBHC_RSC_UNLOCK(mbhc);
+	pr_debug("%s: leave\n", __func__);
+}
+
+static void wcd_mbhc_usbc_analog_plug_detect(struct wcd_mbhc *mbhc, bool detection_type)
+{
+	pr_debug("%s: enter\n", __func__);
+	if (unlikely((mbhc->mbhc_cb->lock_sleep(mbhc, true)) == false)) {
+		pr_warn("%s: failed to hold suspend\n", __func__);
+	} else {
+		/* Call handler */
+		wcd_mbhc_usbc_analog_plug_detect_handler(mbhc, detection_type);
+		mbhc->mbhc_cb->lock_sleep(mbhc, false);
+	}
+	pr_debug("%s: leave\n", __func__);
+}
+
+static int wcd_mbhc_usbc_ana_detect_work_fn(struct notifier_block *nb,
+					   unsigned long mode, void *ptr)
+{
+	struct wcd_mbhc *mbhc = container_of(nb, struct wcd_mbhc, fsa_nb);
+	int rc = 0;
+
+	if (!mbhc)
+		return -EINVAL;
+
+	pr_info("%s: enter mode=%d\n", __func__, (int)mode);
+
+	if (mode == TYPEC_ACCESSORY_AUDIO) {
+		if (mbhc->mbhc_cb->clk_setup)
+			mbhc->mbhc_cb->clk_setup(mbhc->component, true);
+
+		wcd_mbhc_usbc_analog_plug_detect(mbhc, 1);
+	} else {
+		wcd_mbhc_usbc_analog_plug_detect(mbhc, 0);
+	}
+
+	return rc;
+}
+#endif /* CONFIG_OPLUS_HS_G_DET */
 
 int wcd_mbhc_start(struct wcd_mbhc *mbhc, struct wcd_mbhc_config *mbhc_cfg)
 {
@@ -1604,6 +2438,21 @@ int wcd_mbhc_start(struct wcd_mbhc *mbhc, struct wcd_mbhc_config *mbhc_cfg)
 	struct snd_soc_component *component;
 	struct snd_soc_card *card;
 	const char *usb_c_dt = "qcom,msm-mbhc-usbc-audio-supported";
+	#ifdef OPLUS_ARCH_EXTENDS
+	/* Add for redefine config */
+	const char *detect_extn_cable_dt = "oplus,mbhc-detect-extn-cable";
+	u32 detect_extn_cable = 0;
+	const char *moisture_en_dt = "oplus,mbhc-moisture-en";
+	u32 moisture_en = 0;
+	const char *moisture_duty_cycle_en_dt = "oplus,mbhc-moisture-duty-cycle-en";
+	u32 moisture_duty_cycle_en = 0;
+	#endif /* OPLUS_ARCH_EXTENDS */
+	#if IS_ENABLED(CONFIG_QCOM_FSA4480_I2C)
+	mbhc_cfg->fsa4480_support = 0;
+	#endif /* CONFIG_QCOM_FSA4480_I2C */
+	#if IS_ENABLED(CONFIG_OPLUS_HS_G_DET)
+	mbhc_cfg->usbc_hs_g_det_support = 0;
+	#endif /* CONFIG_OPLUS_HS_G_DET */
 
 	if (!mbhc || !mbhc_cfg)
 		return -EINVAL;
@@ -1622,6 +2471,7 @@ int wcd_mbhc_start(struct wcd_mbhc *mbhc, struct wcd_mbhc_config *mbhc_cfg)
 		rc = of_property_read_u32(card->dev->of_node, usb_c_dt,
 				&mbhc_cfg->enable_usbc_analog);
 	}
+
 	if (mbhc_cfg->enable_usbc_analog == 0 || rc != 0) {
 		dev_dbg(card->dev,
 				"%s: %s in dt node is missing or false\n",
@@ -1633,10 +2483,18 @@ int wcd_mbhc_start(struct wcd_mbhc *mbhc, struct wcd_mbhc_config *mbhc_cfg)
 	/* Parse fsa switch handle */
 	if (mbhc_cfg->enable_usbc_analog) {
 		dev_dbg(mbhc->component->dev, "%s: usbc analog enabled\n",
-				__func__);
+					__func__);
 		mbhc->swap_thr = GND_MIC_USBC_SWAP_THRESHOLD;
-		mbhc->fsa_np = of_parse_phandle(card->dev->of_node,
-				"fsa4480-i2c-handle", 0);
+		if (!mbhc->fsa_np && IS_ENABLED(CONFIG_QCOM_FSA4480_I2C)) {
+			mbhc->fsa_np = of_parse_phandle(card->dev->of_node,
+							"fsa4480-i2c-handle", 0);
+			if (mbhc->fsa_np) {
+				mbhc_cfg->fsa4480_support = 1;
+			}
+			dev_dbg(mbhc->component->dev, "%s: fsa4480-i2c-handle is %s\n",
+					__func__, mbhc->fsa_np == NULL ? "NULL": "not NULL");
+		}
+
 		if (!mbhc->fsa_np) {
 			dev_err(card->dev, "%s: fsa4480 i2c node not found\n",
 				__func__);
@@ -1644,6 +2502,71 @@ int wcd_mbhc_start(struct wcd_mbhc *mbhc, struct wcd_mbhc_config *mbhc_cfg)
 			goto err;
 		}
 	}
+	#if IS_ENABLED(CONFIG_OPLUS_HS_G_DET)
+	mbhc->usbc_insert_pin = of_get_named_gpio(card->dev->of_node,
+			"hs-g-gpio", 0);
+	if (!gpio_is_valid(mbhc->usbc_insert_pin)) {
+		pr_err("%s: usbc_insert_pin in dt node is missing\n", __func__);
+	} else {
+		rc = gpio_request(mbhc->usbc_insert_pin, "hs-g-gpio");
+		if (rc) {
+			pr_err("%s: usbc_insert_pin request fail\n", __func__);
+		} else {
+			pr_info("%s: usbc_insert_pin request init as high\n", __func__);
+			gpio_direction_output(mbhc->usbc_insert_pin, 1);//default high
+		}
+	}
+
+	if (of_find_property(card->dev->of_node, "hs-g-usbc-det-support", NULL)) {
+		rc = of_property_read_u32(card->dev->of_node, "hs-g-usbc-det-support",
+				&mbhc_cfg->usbc_hs_g_det_support);
+		if (rc) {
+			pr_err("%s: get HS_G state fail\n", __func__);
+		} else {
+			pr_info("%s: HS_G is support, usbc_hs_g_det_support=%d\n",
+				__func__, mbhc_cfg->usbc_hs_g_det_support);
+		}
+	}
+	#endif /* CONFIG_OPLUS_HS_G_DET */
+
+	#ifdef OPLUS_ARCH_EXTENDS
+	/* Add for redefine config */
+	mbhc_cfg->detect_extn_cable = false;
+	if (of_find_property(card->dev->of_node, detect_extn_cable_dt, NULL)) {
+		rc = of_property_read_u32(card->dev->of_node, detect_extn_cable_dt,
+				&detect_extn_cable);
+		if (rc == 0) {
+			pr_info("%s: detect_extn_cable %d\n", __func__, detect_extn_cable);
+			if (detect_extn_cable) {
+				mbhc_cfg->detect_extn_cable = true;
+			}
+		}
+	}
+
+	mbhc_cfg->moisture_en = false;
+	if (of_find_property(card->dev->of_node, moisture_en_dt, NULL)) {
+		rc = of_property_read_u32(card->dev->of_node, moisture_en_dt,
+				&moisture_en);
+		if (rc == 0) {
+			pr_info("%s: moisture_en %d\n", __func__, moisture_en);
+			if (moisture_en) {
+				mbhc_cfg->moisture_en = true;
+			}
+		}
+	}
+
+	mbhc_cfg->moisture_duty_cycle_en = false;
+	if (of_find_property(card->dev->of_node, moisture_duty_cycle_en_dt, NULL)) {
+		rc = of_property_read_u32(card->dev->of_node, moisture_duty_cycle_en_dt,
+				&moisture_duty_cycle_en);
+		if (rc == 0) {
+			pr_info("%s: moisture_duty_cycle_en %d\n", __func__, moisture_duty_cycle_en);
+			if (moisture_duty_cycle_en) {
+				mbhc_cfg->moisture_duty_cycle_en = true;
+			}
+		}
+	}
+	#endif /* OPLUS_ARCH_EXTENDS */
 
 	/* Set btn key code */
 	if ((!mbhc->is_btn_already_regd) && wcd_mbhc_set_keycode(mbhc))
@@ -1668,10 +2591,61 @@ int wcd_mbhc_start(struct wcd_mbhc *mbhc, struct wcd_mbhc_config *mbhc_cfg)
 	}
 
 	if (mbhc_cfg->enable_usbc_analog) {
+		#if IS_ENABLED(CONFIG_OPLUS_HS_G_DET)
+		#if IS_ENABLED(CONFIG_QCOM_FSA4480_I2C)
+		if (mbhc->mbhc_cfg->fsa4480_support &&
+			mbhc->mbhc_cfg->usbc_hs_g_det_support) {
+			mbhc->fsa_nb.notifier_call = wcd_mbhc_usbc_ana_detect_work_fn;
+		} else {
+			mbhc->fsa_nb.notifier_call = wcd_mbhc_usbc_ana_event_handler;
+		}
+		#endif /* CONFIG_QCOM_FSA4480_I2C */
+		#else
 		mbhc->fsa_nb.notifier_call = wcd_mbhc_usbc_ana_event_handler;
+		#endif /* CONFIG_OPLUS_HS_G_DET */
 		mbhc->fsa_nb.priority = 0;
-		rc = fsa4480_reg_notifier(&mbhc->fsa_nb, mbhc->fsa_np);
+
+		#if IS_ENABLED(CONFIG_QCOM_FSA4480_I2C)
+		if (mbhc_cfg->fsa4480_support) {
+			rc = fsa4480_reg_notifier(&mbhc->fsa_nb, mbhc->fsa_np);
+
+			#ifdef OPLUS_ARCH_EXTENDS
+			/* decouple mbhc register from fsa4480 states */
+			if (rc) {
+				pr_info("%s fsa4480_reg_notifier fail,rc = %d", __func__, rc);
+				rc = 0;
+			}
+
+			/* if dts not enable, check switch config */
+			if (!mbhc->need_cross_conn) {
+				/* Add for dynamic check cross */
+				mbhc->need_cross_conn = fsa4480_check_cross_conn(mbhc->fsa_np);
+				pr_info("%s: after switch check, need_cross_conn(%d)\n", __func__, mbhc->need_cross_conn);
+			}
+			#endif /* OPLUS_ARCH_EXTENDS */
+		}
+		#endif /* CONFIG_QCOM_FSA4480_I2C */
+
+		#if IS_ENABLED(CONFIG_OPLUS_FEATURE_MM_FEEDBACK)
+		mbhc->hp_wake_lock = wakeup_source_register(NULL, "hp_wake_lock");
+		if (!mbhc->hp_wake_lock) {
+			pr_err("%s: wakeup_source_register failed\n", __func__);
+		}
+		INIT_DELAYED_WORK(&mbhc->hp_irq_chk_work, wcd_check_plug_irq_fn);
+		#endif /* OPLUS_FEATURE_MM_FEEDBACK */
 	}
+
+	#ifdef OPLUS_ARCH_EXTENDS
+	/* Add for fix headset not correct after ssr */
+	if (!mbhc_cfg->enable_usbc_analog) {
+		wcd_mbhc_plug_fix_after_ssr(mbhc);
+	}
+	#endif /* OPLUS_ARCH_EXTENDS */
+
+#if IS_ENABLED(CONFIG_OPLUS_FEATURE_MM_FEEDBACK)
+	pr_info("%s: event_id=%u, version:%s\n", __func__, \
+			OPLUS_AUDIO_EVENTID_HEADSET_DET, HEADSET_ERR_FB_VERSION);
+#endif /* CONFIG_OPLUS_FEATURE_MM_FEEDBACK */
 
 	return rc;
 err:
@@ -1706,8 +2680,25 @@ void wcd_mbhc_stop(struct wcd_mbhc *mbhc)
 		mbhc->mbhc_cal = NULL;
 	}
 
-	if (mbhc->mbhc_cfg->enable_usbc_analog)
+	#if IS_ENABLED(CONFIG_QCOM_FSA4480_I2C)
+	if (mbhc->mbhc_cfg->enable_usbc_analog &&
+		mbhc->mbhc_cfg->fsa4480_support) {
 		fsa4480_unreg_notifier(&mbhc->fsa_nb, mbhc->fsa_np);
+	}
+	#endif /* CONFIG_QCOM_FSA4480_I2C */
+
+#if IS_ENABLED(CONFIG_OPLUS_FEATURE_MM_FEEDBACK)
+	if (mbhc->mbhc_cfg->enable_usbc_analog) {
+		cancel_delayed_work_sync(&mbhc->hp_irq_chk_work);
+		if (mbhc->hp_wake_lock) {
+			wakeup_source_unregister(mbhc->hp_wake_lock);
+			mbhc->hp_wake_lock = NULL;
+		}
+	}
+#endif /* CONFIG_OPLUS_FEATURE_MM_FEEDBACK */
+
+	/*deinit fsa_np, to fix issue after adsp reboot*/
+	mbhc->fsa_np = NULL;
 
 	pr_debug("%s: leave\n", __func__);
 }
@@ -1733,6 +2724,30 @@ int wcd_mbhc_init(struct wcd_mbhc *mbhc, struct snd_soc_component *component,
 	const char *gnd_switch = "qcom,msm-mbhc-gnd-swh";
 	const char *hs_thre = "qcom,msm-mbhc-hs-mic-max-threshold-mv";
 	const char *hph_thre = "qcom,msm-mbhc-hs-mic-min-threshold-mv";
+
+	#ifdef OPLUS_ARCH_EXTENDS
+	/* Add for mbhc cross connection */
+	u32 cross_conn = 0;
+	const char *mbhc_cross_conn = "oplus,mbhc-check-cross-conn";
+	#endif /* OPLUS_ARCH_EXTENDS */
+
+	#ifdef OPLUS_ARCH_EXTENDS
+	/* Add for headphone remove issue */
+	u32 check_irq_en = 0;
+	const char *mbhc_check_irq_en = "oplus,mbhc-check-irq-en";
+	#endif /* OPLUS_ARCH_EXTENDS */
+
+	#ifdef OPLUS_ARCH_EXTENDS
+	/* workaround to fix headset recording pop noise */
+	u32 headset_micbias_alwayon = 0;
+	const char *mbhc_headset_micbias_alwayon = "oplus,mbhc-headset-micbias-alwayon";
+	#endif /* OPLUS_ARCH_EXTENDS */
+
+	#ifdef OPLUS_ARCH_EXTENDS
+	/* for gpio detect, donot close L_det */
+	u32 detect_mode = 0;
+	const char *mbhc_headset_detect_mode = "oplus,mbhc-headset-detect-mode";
+	#endif /* OPLUS_ARCH_EXTENDS */
 
 	pr_debug("%s: enter\n", __func__);
 
@@ -1777,6 +2792,78 @@ int wcd_mbhc_init(struct wcd_mbhc *mbhc, struct snd_soc_component *component,
 		mbhc->moist_rref = hph_moist_config[2];
 	}
 
+	#ifdef OPLUS_ARCH_EXTENDS
+	/* Add for mbhc cross connection */
+	ret = of_property_read_u32(card->dev->of_node, mbhc_cross_conn,
+				&cross_conn);
+	if (ret) {
+		dev_info(card->dev,
+			"%s: missing %s in dt node\n", __func__, mbhc_cross_conn);
+		mbhc->need_cross_conn = false;
+	} else {
+		dev_info(card->dev, "%s: cross_conn %d\n", __func__, cross_conn);
+		if (cross_conn) {
+			mbhc->need_cross_conn = true;
+		} else {
+			mbhc->need_cross_conn = false;
+		}
+	}
+	#endif /* OPLUS_ARCH_EXTENDS */
+
+	#ifdef OPLUS_ARCH_EXTENDS
+	/* Add for headphone remove issue */
+	ret = of_property_read_u32(card->dev->of_node, mbhc_check_irq_en,
+				&check_irq_en);
+	if (ret) {
+		dev_info(card->dev,
+			"%s: missing %s in dt node\n", __func__, mbhc_check_irq_en);
+		mbhc->irq_trigger_enable = false;
+	} else {
+		dev_info(card->dev, "%s: irq_trigger_enable %d\n", __func__, check_irq_en);
+		if (check_irq_en) {
+			mbhc->irq_trigger_enable= true;
+		} else {
+			mbhc->irq_trigger_enable = false;
+		}
+	}
+	#endif /* OPLUS_ARCH_EXTENDS */
+
+	 #ifdef OPLUS_ARCH_EXTENDS
+	/* workaround to fix headset recording pop noise */
+	ret = of_property_read_u32(card->dev->of_node, mbhc_headset_micbias_alwayon,
+				&headset_micbias_alwayon);
+	if (ret) {
+		dev_info(card->dev,
+			"%s: missing %s in dt node\n", __func__, mbhc_headset_micbias_alwayon);
+		mbhc->headset_micbias_alwayon = false;
+	} else {
+		dev_info(card->dev, "%s: headset_micbias_alwayon %d\n", __func__, headset_micbias_alwayon);
+		if (headset_micbias_alwayon) {
+			mbhc->headset_micbias_alwayon= true;
+		} else {
+			mbhc->headset_micbias_alwayon = false;
+		}
+	}
+	#endif /* OPLUS_ARCH_EXTENDS */
+
+	#ifdef OPLUS_ARCH_EXTENDS
+	/* for gpio detect, donot close L_det */
+	ret = of_property_read_u32(card->dev->of_node, mbhc_headset_detect_mode,
+				&detect_mode);
+	if (ret) {
+		dev_info(card->dev,
+			"%s: missing %s in dt node\n", __func__, mbhc_headset_detect_mode);
+		mbhc->headset_detect_mode = 0;
+	} else {
+		dev_info(card->dev, "%s: detect_mode %d\n", __func__, detect_mode);
+		if (detect_mode) {
+			mbhc->headset_detect_mode = 1;
+		} else {
+			mbhc->headset_detect_mode = 0;
+		}
+	}
+	#endif /* OPLUS_ARCH_EXTENDS */
+
 	mbhc->in_swch_irq_handler = false;
 	mbhc->current_plug = MBHC_PLUG_TYPE_NONE;
 	mbhc->is_btn_press = false;
@@ -1796,6 +2883,9 @@ int wcd_mbhc_init(struct wcd_mbhc *mbhc, struct snd_soc_component *component,
 	mbhc->swap_thr = GND_MIC_SWAP_THRESHOLD;
 	mbhc->hphl_cross_conn_thr = HPHL_CROSS_CONN_THRESHOLD;
 	mbhc->hphr_cross_conn_thr = HPHR_CROSS_CONN_THRESHOLD;
+	#if IS_ENABLED(CONFIG_OPLUS_HS_G_DET)
+	mbhc->usbc_analog_status = 0;
+	#endif /* CONFIG_OPLUS_HS_G_DET */
 
 	if (mbhc->intr_ids == NULL) {
 		pr_err("%s: Interrupt mapping not provided\n", __func__);
@@ -1849,8 +2939,6 @@ int wcd_mbhc_init(struct wcd_mbhc *mbhc, struct snd_soc_component *component,
 				  wcd_mbhc_fw_read);
 		INIT_DELAYED_WORK(&mbhc->mbhc_btn_dwork, wcd_btn_lpress_fn);
 	}
-	mutex_init(&mbhc->hphl_pa_lock);
-	mutex_init(&mbhc->hphr_pa_lock);
 	init_completion(&mbhc->btn_press_compl);
 
 	/* Register event notifier */
@@ -1964,11 +3052,26 @@ int wcd_mbhc_init(struct wcd_mbhc *mbhc, struct snd_soc_component *component,
 		       mbhc->intr_ids->hph_right_ocp);
 		goto err_hphr_ocp_irq;
 	}
-
+	if (!mbhc->extdev) {
+		mbhc->extdev =
+			devm_extcon_dev_allocate(component->dev,
+				mbhc_ext_dev_supported_table);
+		if (IS_ERR(mbhc->extdev)) {
+			goto err_ext_dev;
+			ret = PTR_ERR(mbhc->extdev);
+		}
+		ret = devm_extcon_dev_register(component->dev, mbhc->extdev);
+		if (ret) {
+			pr_err("%s:audio registration failed\n", __func__);
+			goto err_ext_dev;
+		}
+	}
 	mbhc->deinit_in_progress = false;
 	pr_debug("%s: leave ret %d\n", __func__, ret);
 	return ret;
 
+err_ext_dev:
+	mbhc->mbhc_cb->free_irq(component, mbhc->intr_ids->hph_right_ocp, mbhc);
 err_hphr_ocp_irq:
 	mbhc->mbhc_cb->free_irq(component, mbhc->intr_ids->hph_left_ocp, mbhc);
 err_hphl_ocp_irq:
@@ -2000,6 +3103,13 @@ void wcd_mbhc_deinit(struct wcd_mbhc *mbhc)
 {
 	struct snd_soc_component *component = mbhc->component;
 
+	#ifdef OPLUS_ARCH_EXTENDS
+	/* Add for headphone remove issue */
+	if (mbhc->irq_trigger_enable) {
+		cancel_delayed_work_sync(&mbhc->mech_irq_trigger_dwork);
+	}
+	#endif /* OPLUS_ARCH_EXTENDS */
+
 	mbhc->mbhc_cb->free_irq(component, mbhc->intr_ids->mbhc_sw_intr, mbhc);
 	mbhc->mbhc_cb->free_irq(component, mbhc->intr_ids->mbhc_btn_press_intr,
 				mbhc);
@@ -2021,18 +3131,20 @@ void wcd_mbhc_deinit(struct wcd_mbhc *mbhc)
 		WCD_MBHC_RSC_UNLOCK(mbhc);
 	}
 	mutex_destroy(&mbhc->codec_resource_lock);
-	mutex_destroy(&mbhc->hphl_pa_lock);
-	mutex_destroy(&mbhc->hphr_pa_lock);
 }
 EXPORT_SYMBOL(wcd_mbhc_deinit);
 
 static int __init mbhc_init(void)
 {
+	mutex_init(&hphl_pa_lock);
+	mutex_init(&hphr_pa_lock);
 	return 0;
 }
 
 static void __exit mbhc_exit(void)
 {
+	mutex_destroy(&hphl_pa_lock);
+	mutex_destroy(&hphr_pa_lock);
 }
 
 module_init(mbhc_init);

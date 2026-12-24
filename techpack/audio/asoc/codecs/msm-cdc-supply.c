@@ -10,6 +10,7 @@
 #include <linux/slab.h>
 #include <linux/regulator/consumer.h>
 #include <asoc/msm-cdc-supply.h>
+#include <sound/soc.h>
 
 #define CODEC_DT_MAX_PROP_SIZE 40
 
@@ -118,12 +119,12 @@ static int msm_cdc_check_supply_param(struct device *dev,
 				      int num_supplies)
 {
 	if (!dev) {
-		pr_err("%s: device is NULL\n", __func__);
+		pr_err_ratelimited("%s: device is NULL\n", __func__);
 		return -ENODEV;
 	}
 
 	if (!cdc_vreg || (num_supplies <= 0)) {
-		dev_err(dev, "%s: supply check failed: vreg: %pK, num_supplies: %d\n",
+		dev_err_ratelimited(dev, "%s: supply check failed: vreg: %pK, num_supplies: %d\n",
 			__func__, cdc_vreg, num_supplies);
 		return -EINVAL;
 	}
@@ -153,7 +154,7 @@ bool msm_cdc_is_ondemand_supply(struct device *dev,
 	int ret, i;
 
 	if ((!supply_name) || (!supplies)) {
-		pr_err("%s: either dev or supplies or cdc_vreg is NULL\n",
+		pr_err_ratelimited("%s: either dev or supplies or cdc_vreg is NULL\n",
 				__func__);
 		return rc;
 	}
@@ -194,7 +195,7 @@ int msm_cdc_set_supply_min_voltage(struct device *dev,
 	int rc = 0, i;
 
 	if ((!supply_name) || (!supplies)) {
-		pr_err("%s: either dev or supplies or cdc_vreg is NULL\n",
+		pr_err_ratelimited("%s: either dev or supplies or cdc_vreg is NULL\n",
 				__func__);
 		return -EINVAL;
 	}
@@ -239,7 +240,7 @@ int msm_cdc_disable_ondemand_supply(struct device *dev,
 	int rc, i;
 
 	if ((!supply_name) || (!supplies)) {
-		pr_err("%s: either dev or supplies or cdc_vreg is NULL\n",
+		pr_err_ratelimited("%s: either dev or supplies or cdc_vreg is NULL\n",
 				__func__);
 		return -EINVAL;
 	}
@@ -253,13 +254,14 @@ int msm_cdc_disable_ondemand_supply(struct device *dev,
 			!strcmp(cdc_vreg[i].name, supply_name)) {
 			rc = regulator_disable(supplies[i].consumer);
 			if (rc)
-				dev_err(dev, "%s: failed to disable supply %s, err:%d\n",
+				dev_err_ratelimited(dev,
+					"%s: failed to disable supply %s, err:%d\n",
 					__func__, supplies[i].supply, rc);
 			break;
 		}
 	}
 	if (i == num_supplies) {
-		dev_err(dev, "%s: not able to find supply %s\n",
+		dev_err_ratelimited(dev, "%s: not able to find supply %s\n",
 			__func__, supply_name);
 		rc = -EINVAL;
 	}
@@ -289,7 +291,7 @@ int msm_cdc_enable_ondemand_supply(struct device *dev,
 	int rc, i;
 
 	if ((!supply_name) || (!supplies)) {
-		pr_err("%s: either dev or supplies or cdc_vreg is NULL\n",
+		pr_err_ratelimited("%s: either dev or supplies or cdc_vreg is NULL\n",
 				__func__);
 		return -EINVAL;
 	}
@@ -303,13 +305,13 @@ int msm_cdc_enable_ondemand_supply(struct device *dev,
 			!strcmp(cdc_vreg[i].name, supply_name)) {
 			rc = regulator_enable(supplies[i].consumer);
 			if (rc)
-				dev_err(dev, "%s: failed to enable supply %s, rc: %d\n",
+				dev_err_ratelimited(dev, "%s: failed to enable supply %s, rc: %d\n",
 					__func__, supplies[i].supply, rc);
 			break;
 		}
 	}
 	if (i == num_supplies) {
-		dev_err(dev, "%s: not able to find supply %s\n",
+		dev_err_ratelimited(dev, "%s: not able to find supply %s\n",
 			__func__, supply_name);
 		rc = -EINVAL;
 	}
@@ -340,7 +342,7 @@ int msm_cdc_set_supplies_lpm_mode(struct device *dev,
 	int rc = 0, i;
 
 	if (!supplies) {
-		pr_err("%s: supplies is NULL\n",
+		pr_err_ratelimited("%s: supplies is NULL\n",
 				__func__);
 		return -EINVAL;
 	}
@@ -355,7 +357,7 @@ int msm_cdc_set_supplies_lpm_mode(struct device *dev,
 				supplies[i].consumer,
 				flag ? 0 : cdc_vreg[i].optimum_uA);
 			if (rc)
-				dev_err(dev,
+				dev_err_ratelimited(dev,
 					"%s: failed to set supply %s to %s, err:%d\n",
 					__func__, supplies[i].supply,
 					flag ? "LPM" : "NOM",
@@ -645,13 +647,13 @@ int msm_cdc_get_power_supplies(struct device *dev,
 	int rc;
 
 	if (!dev) {
-		pr_err("%s: device pointer is NULL\n", __func__);
+		pr_err_ratelimited("%s: device pointer is NULL\n", __func__);
 		return -EINVAL;
 	}
 	static_sup_cnt = of_property_count_strings(dev->of_node,
 						   static_prop_name);
 	if (static_sup_cnt < 0) {
-		dev_err(dev, "%s: Failed to get static supplies(%d)\n",
+		dev_err_ratelimited(dev, "%s: Failed to get static supplies(%d)\n",
 			__func__, static_sup_cnt);
 		rc = static_sup_cnt;
 		goto err_supply_cnt;
@@ -667,7 +669,7 @@ int msm_cdc_get_power_supplies(struct device *dev,
 
 	num_supplies = static_sup_cnt + ond_sup_cnt + cp_sup_cnt;
 	if (num_supplies <= 0) {
-		dev_err(dev, "%s: supply count is 0 or negative\n", __func__);
+		dev_err_ratelimited(dev, "%s: supply count is 0 or negative\n", __func__);
 		rc = -EINVAL;
 		goto err_supply_cnt;
 	}
@@ -683,7 +685,7 @@ int msm_cdc_get_power_supplies(struct device *dev,
 	rc = msm_cdc_parse_supplies(dev, cdc_reg, static_prop_name,
 				    static_sup_cnt, false);
 	if (rc) {
-		dev_err(dev, "%s: failed to parse static supplies(%d)\n",
+		dev_err_ratelimited(dev, "%s: failed to parse static supplies(%d)\n",
 				__func__, rc);
 		goto err_sup;
 	}
@@ -692,7 +694,7 @@ int msm_cdc_get_power_supplies(struct device *dev,
 				    ond_prop_name, ond_sup_cnt,
 				    true);
 	if (rc) {
-		dev_err(dev, "%s: failed to parse demand supplies(%d)\n",
+		dev_err_ratelimited(dev, "%s: failed to parse demand supplies(%d)\n",
 				__func__, rc);
 		goto err_sup;
 	}
@@ -701,7 +703,7 @@ int msm_cdc_get_power_supplies(struct device *dev,
 				    &cdc_reg[static_sup_cnt + ond_sup_cnt],
 				    cp_prop_name, cp_sup_cnt, true);
 	if (rc) {
-		dev_err(dev, "%s: failed to parse cp supplies(%d)\n",
+		dev_err_ratelimited(dev, "%s: failed to parse cp supplies(%d)\n",
 				__func__, rc);
 		goto err_sup;
 	}
@@ -717,3 +719,71 @@ err_mem_alloc:
 	return rc;
 }
 EXPORT_SYMBOL(msm_cdc_get_power_supplies);
+
+/*
+ * msm_cdc_init_wcd_supply:
+ *	Initialize wcd supply parameters.
+ *
+ * @np: device node pointer to codec device
+ * @name: power supply name
+ * @cdc_supply: codec supply struct to hold wcd params
+ *
+ * Return error code if init failed
+ */
+int msm_cdc_init_wcd_supply(struct device_node *np, const char *name,
+			    struct cdc_wcd_supply *cdc_supply)
+{
+	struct platform_device *pdev = NULL;
+
+	if (!np || !cdc_supply)
+		return -EINVAL;
+
+	pdev = of_find_device_by_node(np);
+	if (!pdev)
+		return -EINVAL;
+
+	cdc_supply->dev = &pdev->dev;
+	cdc_supply->name = name;
+	cdc_supply->component = snd_soc_lookup_component(&pdev->dev, NULL);
+
+	return 0;
+}
+EXPORT_SYMBOL(msm_cdc_init_wcd_supply);
+
+/*
+ * msm_cdc_enable_wcd_supply:
+ *	Enable/Disable wcd supply.
+ *
+ * @cdc_supply: codec supply struct to hold wcd params
+ * @enable: bool to inform whether to enable or disable
+ *
+ * Return error code if enable/disable failed
+ */
+int msm_cdc_enable_wcd_supply(struct cdc_wcd_supply *cdc_supply, bool enable)
+{
+	struct snd_soc_component *component = cdc_supply->component;
+	int rc;
+
+	if (!component) {
+		pr_err_ratelimited("%s: Component memory is NULL\n", __func__);
+		return -EINVAL;
+	}
+
+	if (enable)
+		rc = snd_soc_dapm_force_enable_pin(
+					snd_soc_component_get_dapm(component),
+					cdc_supply->name);
+	else
+		rc = snd_soc_dapm_disable_pin(
+					snd_soc_component_get_dapm(component),
+					cdc_supply->name);
+
+	if (!rc)
+		snd_soc_dapm_sync(snd_soc_component_get_dapm(component));
+	else
+		dev_err_ratelimited(component->dev, "%s: micbias %s force %s pin failed\n",
+			__func__, cdc_supply->name, (enable ? "enable" : "disable"));
+
+	return rc;
+}
+EXPORT_SYMBOL(msm_cdc_enable_wcd_supply);

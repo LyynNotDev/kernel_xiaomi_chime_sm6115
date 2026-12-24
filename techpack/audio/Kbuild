@@ -1,0 +1,19 @@
+# in-tree build: pull the per-ARCH audio config
+subdir-ccflags-y += -I$(srctree)/techpack/audio/include
+subdir-ccflags-y += -I$(srctree)/techpack/audio/include/uapi
+subdir-ccflags-y += -I$(srctree)/techpack/audio
+subdir-ccflags-y += -I$(srctree)/techpack/audio/include/uapi/audio
+subdir-ccflags-y += -I$(srctree)/techpack/audio/include/uapi/audio/linux
+subdir-ccflags-y += -I$(srctree)/techpack/audio/include/uapi/audio/sound
+subdir-ccflags-y += -I$(srctree)/techpack/audio/include
+subdir-ccflags-y += -include $(srctree)/techpack/audio/config/bengalautoconf.h
+
+ifeq ($(CONFIG_ARCH_BENGAL), y)
+include $(srctree)/techpack/audio/config/bengalauto.conf
+export $(shell sed 's/=.*//' $(srctree)/techpack/audio/config/bengalauto.conf)
+endif
+
+obj-y := dsp/ ipc/ soc/ asoc/ asoc/codecs/ asoc/codecs/lpass-cdc/ asoc/codecs/wcd934x/ asoc/codecs/bolero/ asoc/codecs/wsa884x/ asoc/codecs/wcd938x/ asoc/codecs/wsa883x/ asoc/codecs/wcd937x/
+obj-y += asoc/codecs/besbev/
+obj-y += asoc/codecs/cc/
+

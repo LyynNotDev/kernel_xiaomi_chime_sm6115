@@ -1,16 +1,18 @@
 // SPDX-License-Identifier: GPL-2.0-only
 /*
- * Copyright (c) 2016, The Linux Foundation. All rights reserved.
+ * Copyright (c) 2016, 2020-2021 The Linux Foundation. All rights reserved.
+ * Copyright (c) 2022-2023 Qualcomm Innovation Center, Inc. All rights reserved.
  */
 
 #include <linux/module.h>
-#include <soc/qcom/subsystem_restart.h>
-#include <soc/qcom/subsystem_notif.h>
+#include <linux/remoteproc.h>
+#include <linux/remoteproc/qcom_rproc.h>
 #include "audio_ssr.h"
 
 static char *audio_ssr_domains[] = {
-	"adsp",
-	"modem"
+	"lpass",
+	"mpss",
+	"slatefw"
 };
 
 /**
@@ -25,13 +27,12 @@ static char *audio_ssr_domains[] = {
 void *audio_ssr_register(int domain_id, struct notifier_block *nb)
 {
 	if ((domain_id < 0) ||
-	    (domain_id >= AUDIO_SSR_DOMAIN_MAX)) {
-		pr_err("%s: Invalid service ID %d\n", __func__, domain_id);
+		(domain_id >= AUDIO_SSR_DOMAIN_MAX)) {
+		pr_err("%s: Invalid domain ID %d\n", __func__, domain_id);
 		return ERR_PTR(-EINVAL);
 	}
 
-	return subsys_notif_register_notifier(
-		audio_ssr_domains[domain_id], nb);
+	return qcom_register_ssr_notifier(audio_ssr_domains[domain_id], nb);
 }
 EXPORT_SYMBOL(audio_ssr_register);
 
@@ -46,7 +47,7 @@ EXPORT_SYMBOL(audio_ssr_register);
  */
 int audio_ssr_deregister(void *handle, struct notifier_block *nb)
 {
-	return subsys_notif_unregister_notifier(handle, nb);
+	return qcom_unregister_ssr_notifier(handle, nb);
 }
 EXPORT_SYMBOL(audio_ssr_deregister);
 
