@@ -223,6 +223,14 @@ config LEDS_LM3642
 	  converter plus 1.5A constant current driver for a high-current
 	  white LED.
 
+config LEDS_SGM37603A
+	tristate "LED support for SGM37603A backlight"
+	depends on LEDS_CLASS
+	help
+	  Say Y here to enable support for the SG Micro SGM37603A 3-string
+	  white LED driver used as the LCD backlight.  It is an I2C device at
+	  address 0x36 with a 12-bit brightness code.
+
 config LEDS_LM3692X
 	tristate "LED support for LM3692x Chips"
 	depends on LEDS_CLASS && I2C && OF
