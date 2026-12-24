@@ -74,5 +74,4 @@ endmenu
 
 #ifdef OPLUS_FEATURE_NFC_BRINGUP
 source "drivers/nfc/nq330-i2c/Kconfig"
-source "drivers/nfc/oplus_nfc/Kconfig"
 #endif /* OPLUS_FEATURE_NFC_BRINGUP */

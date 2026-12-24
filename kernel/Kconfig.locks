@@ -261,5 +261,4 @@ config MMIOWB
 	depends on SMP
 
 #ifdef CONFIG_OPLUS_LOCKING_STRATEGY
-source "kernel/locking/oplus_locking/Kconfig"
 #endif
