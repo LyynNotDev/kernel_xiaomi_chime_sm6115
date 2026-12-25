@@ -59,7 +59,8 @@ static struct workqueue_struct *crash_report_workqueue = NULL;
 #define MAX_SSR_DEFAULT_REASON_LEN 16
 #define REMOTEPROC_MSS "remoteproc-mss"
 extern bool SKIP_GENERATE_RAMDUMP;
-extern void mdmreason_set(char * buf);
+/* stub: provider (vendor/oplus/hardware/radio/kernel/mdmrst) is not in this tree */
+static inline void mdmreason_set(char *buf) { }
 #endif
 
 #ifdef OPLUS_FEATURE_MODEM_MINIDUMP
