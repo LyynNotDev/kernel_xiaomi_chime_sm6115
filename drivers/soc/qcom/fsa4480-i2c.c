@@ -1263,6 +1263,7 @@ static int fsa4480_remove(struct i2c_client *i2c)
 	#endif /* OPLUS_ARCH_EXTENDS */
 	struct fsa4480_priv *fsa_priv =
 			(struct fsa4480_priv *)i2c_get_clientdata(i2c);
+	int ret = 0;
 
 	if (!fsa_priv)
 		return 0;
